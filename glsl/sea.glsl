@@ -71,7 +71,7 @@ void main(){
  float hullProx=1.-smoothstep(2.9,7.,nearest);
  vec2 refuv=proj+(1.-.71*hullProx)*n.xz*vec2(.044,.111)*mix(.39,1.,min(1.,18./dist));
  vec3 env=sky(vec3(r.x,abs(r.y),r.z));
- if(all(greaterThan(refuv,vec2(.002)))&&all(lessThan(refuv,vec2(.998)))){
+ if(quality>0.&&all(greaterThan(refuv,vec2(.002)))&&all(lessThan(refuv,vec2(.998)))){
  vec4 obj=texture(refl,refuv);
  env=env*(1.-obj.a)+obj.rgb;
  }

@@ -135,7 +135,8 @@ impl Game {
         if self.play.hide {
             return false;
         }
-        self.riding
+        city::here(self.feet)
+            || self.riding
             || self.helm.fps
             || self.helm.fly
             || self.play.wheel
@@ -534,6 +535,64 @@ pub fn objects(s: &Game) -> Mesh {
 }
 impl Game {
     pub fn showcase(&mut self, n: u32) {
+        if n >= 50 {
+            self.solara();
+            self.time = 5.7;
+            self.play.notice = 0.;
+            self.avatar = 0;
+            self.helm.fps = false;
+            self.city.job = 1;
+            self.exposure = 0.75;
+            self.hour = 14.22;
+            self.pause = false;
+            self.blend = 0.;
+            match n {
+                50 => {
+                    self.eye = city::O + vec3(-135., 61., 205.);
+                    self.yaw = 0.52;
+                    self.pitch = -0.318;
+                    self.play.hide = true;
+                }
+                51 => {
+                    self.eye = city::O + vec3(1.13, 1.34, 115.912);
+                    self.yaw = 2.33;
+                    self.pitch = -0.124;
+                }
+                52 | 53 => {
+                    self.city.driver = Some(0);
+                    self.feet = self.city.cars[0].pos;
+                    self.eye = self.feet + vec3(-0.385, 1.197, -0.085);
+                    self.zoom = if n == 52 { 1. } else { 0. };
+                    self.yaw = 0.;
+                    self.pitch = if n == 53 { -0.076 } else { -0.098 };
+                    self.city_job(false);
+                }
+                54 | 55 => {
+                    self.city.gun = if n == 54 { 2 } else { 1 };
+                    self.feet = city::O + vec3(-94., 0., 110.);
+                    self.eye = self.feet + Vec3::Y * 1.68;
+                    self.yaw = -0.14;
+                    self.pitch = 0.13;
+                    self.city.job = 2;
+                    self.city.active = true;
+                    self.city.left = 151.;
+                }
+                56 => {
+                    self.chase = true;
+                    self.zoom = 1.;
+                    self.yaw = 0.202;
+                    self.pitch = -0.014;
+                }
+                _ => {
+                    self.eye = city::O + vec3(0., 4., 78.);
+                    self.hour = 21.;
+                    self.exposure = 1.54;
+                    self.pitch = 0.14;
+                    self.yaw = -0.06;
+                }
+            }
+            return;
+        }
         self.play = Play::new();
         self.menu_dirty = true;
         self.avatar = 5;
@@ -704,6 +763,18 @@ pub fn beat(s: &Game) -> (Vec3, Quat) {
     )
 }
 pub fn arm(s: &Game, d: f32, p: Vec3, q: Vec3, r: Vec3, head: bool) -> (Vec3, Vec3) {
+    if s.city.gun > 0 {
+        let hand = vec3(
+            if d > 0. { 0.212 } else { 0.164 },
+            if s.avatar >= 5 { 1.112 } else { -0.345 },
+            if d < 0. && s.city.gun == 2 {
+                -0.812
+            } else {
+                -0.485
+            },
+        );
+        return (p.lerp(hand, 0.48) + vec3(d * 0.109, -0.117, 0.), hand);
+    }
     let t = s.play.et;
     let w = t * 6.48;
     let dir = Vec3::X * d;
@@ -780,7 +851,7 @@ pub fn held(s: &Game, g: &mut Mesh, p: Vec3, f: Vec3) {
     }
 }
 pub fn face(s: &Game) -> f32 {
-    if s.play.planted && !s.riding && !s.swim && s.play.act == 0 && s.chase {
+    if s.city.gun == 0 && s.play.planted && !s.riding && !s.swim && s.play.act == 0 && s.chase {
         s.play.heading
     } else {
         s.yaw

@@ -36,7 +36,7 @@ impl Stream {
         }
     }
     pub unsafe fn update(&mut self, tiles: &[(Vec3, Gpu)], cam: Vec3, q: usize) {
-        let rad = [23., 34., 52., 73., 92.][q];
+        let rad = [0., 34., 52., 73., 92.][q];
         let r2 = (rad + 24.) * (rad + 24.);
         self.cache
             .retain(|id, _| tiles[*id].0.distance_squared(cam) < r2);

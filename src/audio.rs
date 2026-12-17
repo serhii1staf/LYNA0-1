@@ -90,13 +90,20 @@ pub fn listener(g: &Game) -> State {
             } else {
                 1.
             },
-        motor: (if g.riding {
-            1.
+        motor: if g.city.driver.is_some() {
+            0.68
         } else {
-            smooth(0.5, 5., g.ship.w.abs())
-        }) / (1. + 0.07 * d)
-            + nearby,
-        rpm: g.ship.w.abs(),
+            (if g.riding {
+                1.
+            } else {
+                smooth(0.5, 5., g.ship.w.abs())
+            }) / (1. + 0.07 * d)
+                + nearby
+        },
+        rpm: g
+            .city
+            .driver
+            .map_or(g.ship.w.abs(), |i| g.city.cars[i].speed.abs() * 0.67),
         step: if g.under() || ((g.swim || g.riding || g.helm.fly) && g.fx < 9) {
             0
         } else {
@@ -331,6 +338,7 @@ pub fn start() -> SyncSender<State> {
                 let foot = match typ {
                     9 => low * 1.71 * (1. - click) + noise * 0.215,
                     10 => (t * TAU * 659.).sin() * 0.137 + (t * TAU * 988.).sin() * 0.074,
+                    12 => bass * 3.9 + low * 1.98 + noise * 1.83 * click * click,
                     11 => bass * 2.18 + low * 2.3 + noise * 0.44 * click,
                     _ => 0.,
                 };

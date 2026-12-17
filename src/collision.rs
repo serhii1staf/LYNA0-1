@@ -188,6 +188,10 @@ impl Field {
     fn support(&self, p: Vec3, r: f32, h: f32) -> (f32, usize) {
         let mut top = ground(p);
         let mut kind = 0;
+        if let Some(y) = city::support(p, r) {
+            top = y;
+            kind = audio::STONE;
+        }
         if let Some(y) = harbor::deck(p, r) {
             if y >= top {
                 top = y;

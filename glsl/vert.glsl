@@ -11,6 +11,20 @@ void main(){
  id=int(data.w+.5);uv=coord;C=data.rgb*tint.rgb;
  if(id==15&&C.r>.59&&C.g<.092&&C.b<.09&&tint.w>1.5)C=tint.w<2.5?vec3(.025,.357,.617):vec3(.965,.418,.056);
  vec3 p=pos;
+ if(id==56){
+  float angle=model[0].w;vec2 axle=vec2(.342,p.z>0.?1.445:-1.437);
+  p.yz=axle+mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*(p.yz-axle);id=16;
+ }
+ if(id>=50&&id<=53){
+  C=(id==50||id==52)?data.rgb*tint.rgb:data.rgb;
+  if(id==50)id=55;
+  if(id==51){if(tint.w==0.){gl_Position=vec4(2.,2.,2.,1.);return;}id=49;}
+  if(id==52||id==53){
+   float stride=sin(T*5.36+model[3].x*.035);
+   p.z+=sign(p.x)*stride*(max(.86-p.y,0.)*.31-step(.212,abs(p.x))*max(1.41-p.y,0.)*.29);
+   p.y+=abs(stride)*.027;id=18;
+  }
+ }else if(data.w<50. && (tint.w==0.||tint.w==4.)){C=data.rgb;}
  if((id>=20&&id<=27)||id==36||tint.w>5.){
  float phase=T*tint.w+model[3].x*1.74;
  if(tint.w>5.)p.x+=sin(phase+p.z*6.)*(.009+.186*max(0.,p.z));

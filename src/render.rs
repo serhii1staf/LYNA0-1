@@ -25,6 +25,7 @@ struct Batch {
     cells: Vec<(Vec3, f32, usize, usize)>,
 }
 pub struct Renderer {
+    streets: city::Streets,
     solid: u32,
     shadow: u32,
     sea: u32,
@@ -42,6 +43,8 @@ pub struct Renderer {
     skymap: Target,
     opaque: Target,
     frame: Target,
+    fence: gl::types::GLsync,
+    cached_light: Mat4,
     last_sun: Vec3,
     pub menu: u32,
     pub blocks: collision::Field,
@@ -154,6 +157,9 @@ impl Renderer {
             .collect();
         gl::ClearColor(0., 0., 0., 0.);
         Self {
+            streets: city::Streets::new(),
+            fence: std::ptr::null_mut(),
+            cached_light: Mat4::ZERO,
             last_sun: Vec3::ZERO,
             solid,
             shadow,
@@ -168,7 +174,7 @@ impl Renderer {
             groups,
             stream: stream::Stream::new(),
             terrain: terrainlist,
-            ocean: [Gpu::new(&ocean(224)), Gpu::new(&ocean(368))],
+            ocean: [Gpu::new(&ocean(160)), Gpu::new(&ocean(368))],
             smap: Target::new(2048, 2048, true),
             skymap: Target::new(1024, 256, false),
             mirror: Target::new(640, 360, false),
@@ -217,6 +223,9 @@ impl Renderer {
             } else {
                 m
             };
+            if g.settings.x < 0.5 && p.y < -8. && p.distance_squared(eye) > 100. * 100. {
+                continue;
+            }
             if p.y < -34. && p.distance_squared(eye) > 135. * 135. {
                 continue;
             }
@@ -234,6 +243,9 @@ impl Renderer {
         let q = g.settings.x;
         for b in &mut self.groups {
             let kind = b.data.kind;
+            if q < 0.5 && pass == 2 && (3..=7).contains(&kind) {
+                continue;
+            }
             if pass == 1 && (kind >= 3 && kind <= 7) {
                 continue;
             }
@@ -244,7 +256,9 @@ impl Renderer {
             } else {
                 700.
             });
-            let threshold = if kind == 12 {
+            let threshold = if kind == 19 {
+                [61., 155.]
+            } else if kind == 12 {
                 [12., 28.]
             } else if (13..=15).contains(&kind) {
                 [38., 79.]
@@ -295,7 +309,7 @@ impl Renderer {
                     if pass != 2 && !in_view(g.vp, p, size) {
                         continue;
                     }
-                    let df = d.sqrt() / (0.68 + q * 0.175);
+                    let df = d.sqrt() / (if q < 0.5 { 0.54 } else { 0.68 } + q * 0.175);
                     let mut l = if df < threshold[0] {
                         0
                     } else if df < threshold[1] {
@@ -325,6 +339,7 @@ impl Renderer {
             self.dynamic.draw(1);
         }
         self.items.draw(1);
+        self.streets.draw();
         if in_view(g.vp, vec3(2., 0., -12.), 12.) {
             self.pier.draw(1)
         }
@@ -347,9 +362,10 @@ impl Renderer {
     }
     pub unsafe fn paint(&mut self, s: &Game, w: i32, h: i32, frame: u32) {
         let (rw, rh) = ((w as f32 * s.scale) as i32, (h as f32 * s.scale) as i32);
-        let mut model = Game::new();
+        let mut model;
         let preview = s.pause && s.page == 3;
         let s = if preview {
+            model = Game::new();
             model.quality = s.quality;
             model.scale = s.scale;
             model.time = s.time;
@@ -374,13 +390,19 @@ impl Renderer {
             s
         };
         let q = s.quality;
+        if !self.fence.is_null() {
+            gl::ClientWaitSync(self.fence, gl::SYNC_FLUSH_COMMANDS_BIT, 22_000_000);
+            gl::DeleteSync(self.fence);
+            self.fence = std::ptr::null_mut();
+        }
         self.stream.update(&self.terrain, s.eye, q);
         if (self.frame.w, self.frame.h) != (rw, rh) {
             self.frame = Target::new(rw, rh, false);
             self.opaque = Target::new(rw, rh, false);
         }
-        let size = [1024, 1536, 2048, 3072, 3584][q];
+        let size = [768, 1536, 2048, 3072, 3584][q];
         if self.smap.w != size {
+            self.cached_light = Mat4::ZERO;
             self.smap = Target::new(size, size, true)
         }
         let mw = [384, 512, 800, 1024, 1280][q];
@@ -388,6 +410,7 @@ impl Renderer {
             self.mirror = Target::new(mw, mw * 9 / 16, false)
         }
         self.items.upload(&play::objects(s));
+        self.streets.update(s);
         self.dynamic.upload(&details::activity(s));
         let mut boats = [Ins::at(Vec3::ZERO); 3];
         self.boats = 0;
@@ -439,6 +462,19 @@ impl Renderer {
         };
         let eye = if preview {
             s.eye + vec3(2.38, -0.423, 1.09)
+        } else if let Some(i) = s.city.driver {
+            let center = s.city.cars[i].pos + Vec3::Y * 1.45;
+            let chase = self
+                .blocks
+                .camera(center, center - dir * 6.8 + Vec3::Y * 1.81);
+            s.eye.lerp(chase, s.zoom.min(1.))
+        } else if s.city.gun > 0 && s.zoom > 0. {
+            self.blocks.camera(
+                s.eye,
+                s.eye
+                    + (-dir * 2.83 + forward(s.yaw).cross(Vec3::Y) * 0.657 + Vec3::Y * 0.22)
+                        * s.zoom,
+            )
         } else if s.zoom > 0. && !s.riding {
             self.blocks.camera(
                 s.eye,
@@ -447,11 +483,24 @@ impl Renderer {
         } else {
             s.eye
         };
-        if s.zoom > 0. && !s.riding && !preview {
+        if s.city.driver.is_some() {
+            dir = (dir - Vec3::Y * 0.174 * s.zoom).normalize();
+        } else if s.city.gun > 0 && s.zoom > 0. {
+            dir = (s.eye + dir * 14. - eye).normalize();
+        } else if s.zoom > 0. && !s.riding && !preview {
             dir = (dir - Vec3::Y * smooth(0., 0.72, s.zoom) * if s.swim { 0.092 } else { 0.27 })
                 .normalize()
         }
-        let proj = Mat4::perspective_rh_gl(s.fov, w as f32 / h as f32, 0.055, 1000.);
+        let proj = Mat4::perspective_rh_gl(
+            if s.city.aim && s.city.gun > 0 {
+                s.fov * 0.715
+            } else {
+                s.fov
+            },
+            w as f32 / h as f32,
+            0.055,
+            1000.,
+        );
         let vp = proj * Mat4::look_to_rh(eye, dir, Vec3::Y);
         let flip = vec3(1., -1., 1.);
         let mirror = proj * Mat4::look_to_rh(eye * flip, dir * flip, Vec3::Y);
@@ -460,11 +509,18 @@ impl Renderer {
         let lm = sm * Mat4::look_to_rh(sun * 101., -sun, Vec3::Y);
         let off = lm.transform_point3(eye);
         let steps = size as f32 * 0.5;
-        let light = Mat4::from_translation(vec3(
-            -(off.x * steps).round() / steps,
-            -(off.y * steps).round() / steps,
-            0.5 - off.z,
-        )) * lm;
+        let refresh = q >= 2
+            || frame % (if q == 0 { 3 } else { 2 }) == 0
+            || self.cached_light == Mat4::ZERO
+            || self.cached_light.transform_point3(eye).abs().max_element() > 0.95;
+        if refresh {
+            self.cached_light = Mat4::from_translation(vec3(
+                -(off.x * steps).round() / steps,
+                -(off.y * steps).round() / steps,
+                0.5 - off.z,
+            )) * lm;
+        }
+        let light = self.cached_light;
         let mut g = Globals {
             grade: vec4(if s.cine { 1. } else { 0. }, s.color, s.heat, 0.),
             tracks: s.tracks,
@@ -521,7 +577,7 @@ impl Renderer {
         }
         bind(12, self.skymap.c);
         bind(11, self.menu);
-        if frame % 2 == 0 || q >= 2 {
+        if refresh {
             self.smap.start();
             let mut sh = g;
             sh.vp = light;
@@ -532,7 +588,7 @@ impl Renderer {
             gl::Disable(gl::POLYGON_OFFSET_FILL);
         }
         bind(5, self.smap.z);
-        if g.screen.w < 0.5 {
+        if g.screen.w < 0.5 && q > 0 {
             self.mirror.start();
             let mut r = g;
             r.vp = mirror;
@@ -581,6 +637,9 @@ impl Renderer {
         g.screen.z = 3.;
         self.globals(&g);
         self.quad(self.post);
+        if q == 0 {
+            self.fence = gl::FenceSync(gl::SYNC_GPU_COMMANDS_COMPLETE, 0);
+        }
         let err = gl::GetError();
         if err != 0 && frame < 8 {
             log(&format!("GL error {}", err))

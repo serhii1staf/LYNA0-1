@@ -41,7 +41,7 @@ void main(){
  }
  vec4 clip=vp*vec4(sun,0.);
  vec2 spot=clip.xy/max(.001,clip.w)*.5+.5;
- if(clip.w>.01){
+ if(clip.w>.01&&quality>0.){
  vec2 diff=spot-uv;float L=length(diff*vec2(res.x/res.y,1.));float vis=0.;
  for(int i=0;i<12;i++){
  vec2 s=uv+diff*(float(i)*.039+.014);

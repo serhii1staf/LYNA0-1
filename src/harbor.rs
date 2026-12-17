@@ -83,6 +83,7 @@ impl Game {
         self.trail.fill(Vec4::ZERO);
     }
     pub fn embark(&mut self, i: usize) {
+        self.city.clear();
         if self.riding {
             self.toast("Нажмите E, чтобы покинуть текущий катер".into());
             return;
@@ -110,6 +111,7 @@ impl Game {
         self.eye = self.seat();
     }
     pub fn relocate(&mut self, mut p: Vec3) {
+        self.city.clear();
         if self.riding && self.net.joined {
             self.net.leaving = true;
             self.net.seat_cmd(false)

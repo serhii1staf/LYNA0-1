@@ -186,6 +186,73 @@ void main(){
  n=perturb(n,uv,.162*(sponge.xy-.5));
  }
  if(id==40){rough=.38;albedo*=mix(vec3(.73,.82,.95),vec3(1.),smoothstep(-.85,.45,n.y));}
+ vec3 emissive=vec3(0.);
+ float pane=0.;
+ if(id==44||id==45||id==54){
+  vec2 p=P.xz-vec2(488.,-168.),b=abs(mod(p+24.,48.)-24.);
+  float r=min(b.x,b.y),t=max(b.x,b.y);
+  float grain=texture(noiseTex,p*.169).r-.5;
+  float stains=texture(noiseTex,p*.012).g-.5;
+  float gloss=smoothstep(.11,.35,stains+grain*.16);
+  if(id==44||id==54){
+   float sand=texture(noiseTex,p*2.7).r-.5;
+   albedo=vec3(.285,.291,.304)*(1.+grain*.17+stains*.11+sand*.4-.26*gloss);
+   float aa=clamp(fwidth(r),.02,.43);
+   float amber=(1.-smoothstep(.054,.055+aa,abs(r-.127)))*smoothstep(7.,8.,t);
+   float painted=(1.-smoothstep(.052,.06+aa,abs(r-5.91)))*smoothstep(7.,7.5,t);
+   painted+=smoothstep(6.6,6.7,t)*(1.-smoothstep(8.11,8.22,t))*(1.-smoothstep(.19,.235+aa,abs(fract(r*1.21)-.5)))*(1.-smoothstep(5.41,5.8,r));
+   albedo=mix(albedo,vec3(.96,.68,.19),amber*.89);
+   albedo=mix(albedo,vec3(.87,.857,.8),sat(painted)*(.85+grain*.2));
+   albedo*=.82+.18*smoothstep(.18,1.19,abs(r-3.));
+   wet=.46+.51*gloss; rough=.48-.26*gloss;
+   if(grade.x>.5&&gloss>.24){
+    vec3 R=reflect(-v,n);
+    emissive+=sky(R)*gloss*pow(1.-sat(n.y*v.y),3.)*.16;
+   }
+   n=normalize(n+vec3(grain,0.,stains)*.12);
+  }else{
+   vec2 crack=abs(fract(p*.79)-.5);
+   albedo*=1.+grain*.15+stains*.1-.21*smoothstep(.481,.496,max(crack.x,crack.y))*(1.-smoothstep(12.,50.,dist));
+   ao*=1.-.61*exp(-abs(r-11.)*1.9);wet=.12;
+  }
+  float lane=length(vec2(r-6.,t-10.));
+  emissive+=albedo*vec3(.81,.393,.178)*(1.-day)*exp(-.36*lane);
+  if(id==54){
+    vec2 xy=abs(uv*2.-1.);
+    float k=1.-smoothstep(.68,1.,max(xy.x,xy.y)+.125*dot(xy,xy));
+    albedo*=1.-.76*k;emissive*=1.-.88*k;wet*=1.-k;
+  }
+ }
+ if((id==46||id==47)&&abs(n.y)<.65){
+  float u=abs(n.x)>.5?P.z+168.:P.x-488.;
+  vec2 w=vec2(u/(id==47?1.5:2.4),(P.y-1.88)/(id==47?4.:3.));
+  vec2 a=abs(fract(w)-.5);
+  vec2 aa=min(fwidth(w),vec2(.18));
+  vec2 trim=smoothstep(vec2(.434,.347)-aa,vec2(.464,.393)+aa,a);
+  pane=(1.-trim.x)*(1.-trim.y);
+  float lightOn=fract(sin(dot(floor(w),vec2(37.17,97.1))+floor(P.x*.018))*4276.9);
+  float room=fract(lightOn*7.1);
+  vec3 warm=mix(vec3(1.,.41,.119),vec3(.47,.77,1.),smoothstep(.46,1.,room));
+  pane*=.92+.08*smoothstep(.005,.024,a.x);
+  emissive+=warm*(1.-day)*pane*step(.52,lightOn)*(.047+.38*room*room)*(.63+.37*fract(w.y));
+  float grime=texture(noiseTex,vec2(w.x*.43,w.y*.072)).r;
+  albedo*=(.66+.34*smoothstep(.32,.49,a.y))*(.87+.16*grime);
+  if(id==47){
+   float stripe=smoothstep(.08,.13,fract(w.y*21.));
+   emissive*=.56+.44*stripe;
+   albedo*=1.+.2*stripe;
+  }
+  albedo=mix(albedo,vec3(.105,.222,.276)*(.75+.35*lightOn),pane);
+  rough=mix(.58,.102,pane);ao*=.65+.35*smoothstep(.0,.9,P.y-2.);
+ }
+ if(id==57){
+ float lights=mod(T+step(.5,abs(n.x))*7.,14.);
+ bool activeLamp=C.g>.87?lights<5.8:(C.b>.12?lights>=5.8&&lights<7.:lights>=7.);
+ if(activeLamp)emissive+=C*2.71;
+ else albedo*=.21;
+ }
+ if(id==48)emissive+=C*(2.35-day*1.89);
+ if(id==49){pane=1.;rough=.125;}if(id==55){rough=.23;metal=.24;}
  vec3 alb=albedo*albedo;
  float oc=pass==1?1.:visibility(P,n);
  float nl=dot(n,sun);
@@ -220,12 +287,20 @@ void main(){
  vec3 spec=mix(F,vec3(1.),pow(1.-sat(dot(h,v)),5.));
  color+=min(vec3(3.),beam()*spec*d*oc*lit/(.23+3.7*nv*lit));
  if((P.y>-.035&&wet>0.)||metal>0.)color+=sky(reflect(-v,n))*(metal*.33+wet*(.012+.28*pow(1.-nv,5.)))*(.4+.6*oc);
+ if(pane>.01){
+  vec3 reflDir=reflect(-v,n);
+  float h=atan(reflDir.z,reflDir.x);
+  float silo=.066+.25*fract(sin(floor(h*10.1)*15.57)*12.3);
+  vec3 skyline=sky(reflDir)*vec3(.47,.69,.86)*mix(.077,.85,smoothstep(silo-.012,silo+.012,reflDir.y));
+  color+=skyline*(.27+.64*pow(1.-nv,2.))*pane;
+ }
+ color+=emissive;
  if(P.y<0.){
  color*=vec3(.68,.87,.94)*(.61+caustic(P)*2.91*oc)*exp(P.y*vec3(.116,.051,.039));}
  if(submerged)color=underwater(color,-v,dist);
  else color=mix(horizon(),color,exp(-.00166*dist-.0000030*dist*dist));
  if(id==30)color+=alb*.24*strength();
- if(id==15 && !submerged){
+ if(id==55){vec3 ray=reflect(-v,n);float h=atan(ray.z,ray.x);float b=.11+.36*fract(sin(floor(h*11.)*11.71)*174.2);float mask=smoothstep(b-.05,b+.05,ray.y);color+=mix(vec3(.044,.065,.084)*strength(),sky(ray),mask)*(.081+.42*pow(1.-nv,3.));} if(id==15 && !submerged){
  float edge=.068+.59*pow(1.-nv,3.);
  vec3 R=reflect(-v,n);
  vec3 finish=R.y>0.?sky(R):vec3(.08,.34,.36)*strength()*mix(.52,1.,-R.y);

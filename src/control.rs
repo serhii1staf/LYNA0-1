@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashSet;
 pub struct Game {
+    pub city: city::District,
     pub deck: Option<deck::Deck>,
     pub helm: harbor::Helm,
     pub net: net::Session,
@@ -80,6 +81,7 @@ impl Game {
         let feet = level(vec3(-1.83, 0., 2.));
         Self {
             net: Default::default(),
+            city: city::District::new(),
             deck: None,
             helm: Default::default(),
             play: play::Play::new(),
@@ -369,6 +371,7 @@ impl Game {
     }
     pub fn tick(&mut self, dt: f32, blocks: &collision::Field) {
         self.play_tick(dt);
+        self.city_tick(dt, blocks);
         self.navigate(dt);
         self.zoom +=
             ((if self.chase { self.aim_zoom } else { 0. }) - self.zoom) * (1. - (-dt * 10.).exp());
@@ -465,6 +468,8 @@ impl Game {
                 let good = blocks.camera(center, target);
                 target = good + Vec3::Y * (0.233 * (target - good).length())
             }
+        } else if self.city.driver.is_some() {
+            target = self.drive_city(dt, blocks);
         } else if self.helm.fly && self.is_owner() {
             self.deck = None;
             self.swim = false;
@@ -576,6 +581,13 @@ impl Game {
                 if v.length_squared() < rad * rad {
                     p += v.normalize_or_zero() * (rad - v.length())
                 }
+            }
+            if city::here(p)
+                && self.city.obstruct(p, None, 0.208)
+                && !self.city.obstruct(self.feet, None, 0.208)
+            {
+                p.x = self.feet.x;
+                p.z = self.feet.z;
             }
             let y = blocks.walk(self.feet, &mut p, &mut self.vel, self.swim, self.duck);
             self.grounded = !self.swim

@@ -38,6 +38,7 @@ float visibility(vec3 p,vec3 N){
  float f=max(abs(q.x-.5),abs(q.y-.5));
  if(f>.5)return 1.;
  q.z-=.000076+.00011*(1.-abs(dot(N,sun)));
+ if(quality<.5)return mix(texture(shadowMap,q),1.,smoothstep(.419,.499,f));
  vec2 r=1./vec2(textureSize(shadowMap,0));
  float v=0.;
  for(int i=0;i<4;i++)v+=texture(shadowMap,q+vec3(vec2(i%2,i/2)*r*1.38-r*.69,0));

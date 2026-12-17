@@ -522,11 +522,7 @@ pub fn skiff(s: &Game) -> Ins {
     Ins::rot(p, q, Vec3::splat(0.64), Vec3::ONE)
 }
 pub fn body(s: &Game, head: bool) -> Mesh {
-    if s.avatar >= 5 {
-        heroes::model(s, head)
-    } else {
-        diver(s, head)
-    }
+    city::body(s, head)
 }
 pub fn diver(s: &Game, head: bool) -> Mesh {
     let mut g = Mesh::default();

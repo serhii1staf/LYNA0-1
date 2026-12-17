@@ -2,7 +2,7 @@ use super::*;
 use fontdue::{Font, FontSettings};
 use std::sync::OnceLock;
 const TABS: [&str; 5] = ["Маршрут", "Видео", "Игра", "Герой", "Сеть"];
-const N: [usize; 7] = [10, 10, 7, 12, 5, 6, 5];
+const N: [usize; 7] = [11, 10, 7, 12, 5, 6, 5];
 const CYAN: [u8; 4] = [114, 230, 207, 255];
 const SNOW: [u8; 4] = [245, 250, 251, 255];
 const MUTE: [u8; 4] = [166, 190, 196, 255];
@@ -15,6 +15,9 @@ struct Canvas {
     x: i32,
     y: i32,
     k: f32,
+}
+pub fn font_for_sign() -> &'static Font {
+    Canvas::font(true)
 }
 impl Canvas {
     fn avatar(&mut self, x: i32, y: i32, n: usize) {
@@ -241,7 +244,7 @@ impl Game {
         if (108.0..171.).contains(&dy) {
             return Some(100 + ((dx - 30.) / 116.8) as i32);
         }
-        let rh = [40., 40., 56., 33., 56., 58., 63.][self.page];
+        let rh = [36., 40., 56., 33., 56., 58., 63.][self.page];
         if !(191.0..(191. + N[self.page] as f32 * rh)).contains(&dy) {
             return None;
         }
@@ -287,6 +290,10 @@ impl Game {
             }
             (6, 4) => self.set_pause(false),
             (0, 9) => {
+                self.solara();
+                self.set_pause(false)
+            }
+            (0, 10) => {
                 self.save();
                 window::quit()
             }
@@ -322,13 +329,13 @@ impl Game {
             }
             (1, 0) => {
                 self.quality = (self.quality as i32 + d).rem_euclid(5) as usize;
-                self.scale = [0.74, 0.87, 1.08, 1.09, 1.0][self.quality];
+                self.scale = [0.67, 0.87, 1.08, 1.09, 1.0][self.quality];
                 self.distance = if self.quality == 4 { 1.20 } else { 1. }
             }
             (1, 1) => {
                 self.auto = !self.auto;
                 if self.auto {
-                    self.scale = [0.74, 0.87, 1.08, 1.09, 1.0][self.quality]
+                    self.scale = [0.67, 0.87, 1.08, 1.09, 1.0][self.quality]
                 }
             }
             (1, 2) => {
@@ -400,6 +407,7 @@ impl Game {
         }
     }
     pub fn reset(&mut self) {
+        self.city.clear();
         self.play.wheel = false;
         self.play.act = 0;
         self.stop_gesture();
@@ -449,6 +457,9 @@ impl Game {
     pub fn set_pause(&mut self, p: bool) {
         self.keys.clear();
         self.pause = p;
+        self.city.fire = false;
+        self.city.trigger = false;
+        self.city.aim = false;
         self.play.wheel = false;
         self.play.act = 0;
         self.net.board = false;
@@ -517,6 +528,11 @@ impl Game {
             self.heat,
             self.color,
             self.helm.fps as u8 as f32,
+            self.city.cash as f32,
+            (self.city.done & 65535) as f32,
+            (self.city.done >> 16) as f32,
+            self.city.job as f32,
+            self.city.tune as f32,
         ];
         let _ = std::fs::write("laguna.ini", options.map(|v| v.to_string()).join(" "));
     }
@@ -537,6 +553,14 @@ impl Game {
                 self.gamma = vals[6].clamp(0.6, 1.45);
                 self.hour = vals[7].rem_euclid(24.);
                 self.speed = vals[8].clamp(0., 3.);
+                if vals.len() >= 23 {
+                    self.city.tune = (vals[22] as u8).min(3);
+                }
+                if vals.len() >= 22 {
+                    self.city.cash = vals[18] as u32;
+                    self.city.done = (vals[19] as u32 & 65535) | ((vals[20] as u32 & 16383) << 16);
+                    self.city.job = (vals[21] as usize).min(29);
+                }
                 if vals.len() > 17 {
                     self.helm.fps = vals[17] > 0.
                 }
@@ -624,12 +648,14 @@ impl Game {
                     ("Мишени на воде", "F7".into()),
                     ("Играть онлайн", "F6".into()),
                     ("Пристань и гонка", "F8".into()),
+                    ("Солара   ·   Город", "M".into()),
                     ("Выйти из игры", "".into()),
                 ],
                 1 => vec![
                     (
                         "Качество",
-                        ["Низкое", "Среднее", "Высокое", "Ультра", "Максимум"][self.quality].into(),
+                        ["Ноутбук", "Среднее", "Высокое", "Ультра", "Максимум"][self.quality]
+                            .into(),
                     ),
                     ("Автомасштаб до 60 FPS", yn(self.auto)),
                     ("Разрешение рендера", pc(self.scale)),
@@ -813,7 +839,7 @@ impl Game {
                 .collect(),
             };
             for (i, (title, value)) in rows.iter().enumerate() {
-                let h = [40, 40, 56, 33, 56, 58, 63][self.page];
+                let h = [36, 40, 56, 33, 56, 58, 63][self.page];
                 let y = 191 + i as i32 * h;
                 let base = y + h / 2 + 7;
                 let sel = self.selected == i;
@@ -967,7 +993,7 @@ impl Game {
                 false,
             )
         } else {
-            if self.quest == 1 || self.quest == 2 {
+            if (self.quest == 1 || self.quest == 2) && !city::here(self.feet) {
                 a.x = (w as f32 * 0.029) as i32;
                 a.y = (h as f32 * 0.049) as i32;
                 a.rect(0, 0, 421, 71, bg);
@@ -1146,6 +1172,231 @@ impl Game {
                     false,
                     false,
                 );
+            }
+        }
+        if city::here(self.feet)
+            && !self.pause
+            && !self.net.board
+            && !self.play.wheel
+            && self.talk < 0
+        {
+            let d = &self.city;
+            a.k = k.min(w as f32 / 935.);
+            let ink = [5, 19, 30, 217];
+            let amber = [255, 193, 91, 255];
+            a.x = (25. * a.k) as i32;
+            a.y = h - (199. * a.k) as i32;
+            a.rect(0, 0, 174, 174, ink);
+            let line = [80, 115, 124, 255];
+            for j in 0..7 {
+                let r = 14 + j * 24;
+                a.rect(r, 13, 3, 148, line);
+                a.rect(13, r, 148, 3, line);
+            }
+            let dot = |p: Vec3| {
+                let q = (p - city::O) * 0.5;
+                (87 + q.x as i32, 87 + q.z as i32)
+            };
+            let (x, y) = dot(self.feet);
+            let dir = forward(self.yaw);
+            for i in 0..=9 {
+                a.rect(
+                    x + (dir.x * i as f32) as i32 - 1,
+                    y + (dir.z * i as f32) as i32 - 1,
+                    3,
+                    3,
+                    CYAN,
+                );
+            }
+            a.rect(x - 3, y - 3, 7, 7, SNOW);
+            for c in &d.cars {
+                let (cx, cy) = dot(c.pos);
+                a.rect(cx - 1, cy - 1, 3, 3, [151, 173, 184, 240]);
+            }
+            if d.active {
+                let (tx, ty) = dot(d.goal());
+                a.rect(tx - 5, ty - 5, 11, 11, amber);
+                a.rect(tx - 2, ty - 2, 5, 5, ink);
+            }
+            a.x += (187. * a.k) as i32;
+            a.y += (62. * a.k) as i32;
+            a.rect(0, 0, 388, 112, ink);
+            a.rect(0, 0, 3, 112, if d.active { amber } else { CYAN });
+            a.text(
+                16,
+                25,
+                15.,
+                CYAN,
+                &format!("С О Л А Р А     /     {} из 30", d.done.count_ones()),
+                true,
+                false,
+            );
+            a.text(372, 25, 16., SNOW, &format!("{} $", d.cash), true, true);
+            a.text(16, 52, 21., SNOW, city::TITLES[d.job], true, false);
+            if d.active {
+                a.text(
+                    374,
+                    52,
+                    16.,
+                    amber,
+                    &format!(
+                        "{} / {}    {} с",
+                        d.stage + 1,
+                        d.count(),
+                        d.left.ceil() as u32
+                    ),
+                    true,
+                    true,
+                );
+                a.text(16, 78, 16., SNOW, d.task(), false, false);
+                a.text(
+                    16,
+                    101,
+                    15.,
+                    amber,
+                    &format!(
+                        "{} м      J   Отменить",
+                        d.goal().xz().distance(self.feet.xz()).round() as u32
+                    ),
+                    true,
+                    false,
+                );
+            } else {
+                a.text(16, 77, 16., MUTE, d.task(), false, false);
+                a.text(
+                    16,
+                    101,
+                    16.,
+                    amber,
+                    "J   Принять       N   Следующий заказ",
+                    true,
+                    false,
+                );
+            }
+            a.x = w - (306. * a.k) as i32;
+            a.y = h - (137. * a.k) as i32;
+            a.rect(0, 0, 280, 112, ink);
+            if let Some(i) = d.driver {
+                a.text(
+                    15,
+                    33,
+                    24.,
+                    SNOW,
+                    &format!("{:03}   км/ч", (d.cars[i].speed.abs() * 3.6) as u32),
+                    true,
+                    false,
+                );
+                a.text(
+                    15,
+                    61,
+                    16.,
+                    CYAN,
+                    "WASD   Руль и газ     E   Выйти",
+                    true,
+                    false,
+                );
+                a.text(
+                    15,
+                    88,
+                    15.,
+                    MUTE,
+                    "Пробел   Ручник   U   Тюнинг",
+                    false,
+                    false,
+                );
+                if d.heat > 0. {
+                    a.text(
+                        264,
+                        31,
+                        15.,
+                        [255, 118, 82, 255],
+                        &format!("Слежка  {} с", d.heat.ceil() as u32),
+                        true,
+                        true,
+                    );
+                    a.rect(0, 109, (280. * d.heat / 12.) as i32, 3, [255, 106, 62, 255]);
+                }
+            } else {
+                if d.gun == 0 {
+                    a.text(
+                        15,
+                        33,
+                        19.,
+                        CYAN,
+                        if d.closest(self.feet).is_some() {
+                            "E    Угнать машину"
+                        } else {
+                            "Пешком"
+                        },
+                        true,
+                        false,
+                    );
+                    a.text(
+                        15,
+                        62,
+                        16.,
+                        SNOW,
+                        "1   Пистолет     2   Карабин",
+                        true,
+                        false,
+                    );
+                    a.text(
+                        15,
+                        89,
+                        15.,
+                        MUTE,
+                        "V   Камера     F10   Ноутбук",
+                        false,
+                        false,
+                    );
+                } else {
+                    let name = if d.reload > 0. {
+                        "Зарядка"
+                    } else if d.gun == 1 {
+                        "Пистолет"
+                    } else {
+                        "Карабин"
+                    };
+                    a.text(
+                        15,
+                        33,
+                        20.,
+                        CYAN,
+                        &format!("{}       {:02}", name, d.mag[d.gun - 1]),
+                        true,
+                        false,
+                    );
+                    a.text(
+                        15,
+                        62,
+                        16.,
+                        SNOW,
+                        "ЛКМ   Огонь    ПКМ   Прицел",
+                        true,
+                        false,
+                    );
+                    a.text(
+                        15,
+                        89,
+                        15.,
+                        MUTE,
+                        "T   Зарядить    3   Убрать",
+                        false,
+                        false,
+                    );
+                    a.x = w / 2;
+                    a.y = h / 2;
+                    a.k = a.k.max(1.);
+                    let col = if d.hit > 0. { amber } else { SNOW };
+                    for sign in [-1, 1] {
+                        a.rect(sign * 10 - 4, -2, 9, 4, ink);
+                        a.rect(-2, sign * 10 - 4, 4, 9, ink);
+                        a.rect(sign * 10 - 3, -1, 7, 2, col);
+                        a.rect(-1, sign * 10 - 3, 2, 7, col);
+                    }
+                    a.rect(-2, -2, 5, 5, ink);
+                    a.rect(-1, -1, 3, 3, col);
+                }
             }
         }
         if self.play.wheel && !self.pause {

@@ -15,6 +15,11 @@ pub fn noise(x: f32, z: f32) -> f32 {
     f(j) * (1. - v) + f(j + 1) * v
 }
 pub fn height(x: f32, z: f32) -> f32 {
+    let edge = (x - city::O.x).abs().max((z - city::O.z).abs());
+    if edge < 198. {
+        let d = (edge - 152.).max(0.);
+        return (1.8 - 0.156 * d - 0.042 * (d - 13.).max(0.).powi(2)).max(-42.);
+    }
     let a = ((x + 148.).powi(2) + (z * 0.77).powi(2)).sqrt();
     let s = smooth(10., 85., x.abs() + z.abs());
     let shore = 148. - a - 3.5 * (z * 0.075).sin()
@@ -367,6 +372,7 @@ impl World {
         grove::populate(&mut w);
         village::populate(&mut w);
         reef::populate(&mut w);
+        city::populate(&mut w);
         w.blocks = collision::Field::new(&w.groups);
         w
     }

@@ -7,6 +7,7 @@ use std::{
     io::Write,
     time::{Duration, Instant},
 };
+mod city;
 mod deck;
 mod harbor;
 mod heroes;
@@ -64,6 +65,17 @@ impl App {
     fn new(check: bool, bench: bool) -> Self {
         let r = unsafe { Renderer::new() };
         let mut s = Game::new();
+        if !check && !std::env::args().any(|a| a == "--drive") {
+            s.load();
+            s.net.load()
+        }
+
+        if std::env::args().any(|a| a == "--laptop") {
+            s.quality = 0;
+            s.scale = 0.67;
+            s.distance = 0.78;
+            s.cine = false;
+        }
         if std::env::args().any(|a| a == "--ultra") {
             s.quality = 3;
             s.scale = 1.22;
@@ -72,10 +84,6 @@ impl App {
             s.quality = 4;
             s.scale = 1.;
             s.distance = 1.20;
-        }
-        if !check && !std::env::args().any(|a| a == "--drive") {
-            s.load();
-            s.net.load()
         }
         let audio = if !check || bench {
             Some(audio::start())
@@ -188,7 +196,9 @@ impl App {
                 max = max.min(0.88);
             }
             if p95 > 16.89 || avg > 16.49 {
-                self.s.scale = (self.s.scale - 0.05).max(0.61).min(max)
+                self.s.scale = (self.s.scale - 0.05)
+                    .max(if self.s.quality == 0 { 0.50 } else { 0.61 })
+                    .min(max)
             } else if p95 < 13.73 && self.s.scale < max {
                 self.s.scale = (self.s.scale + 0.03).min(max)
             }
@@ -363,7 +373,17 @@ impl EventHandler for App {
             self.s.net.fleet = harbor::FLEET;
             self.s.ship = vec4(9., -11., 2.36, 0.);
             let elapsed = self.s.time;
+            let n = if self.bench && n >= 23 {
+                n + 27
+            } else if std::env::args().any(|a| a == "--city") {
+                n + 50
+            } else {
+                n
+            };
             self.s.pose(n);
+            if self.frame % frames == 0 {
+                self.s.menu_dirty = true;
+            }
             if n >= 32 {
                 self.s.showcase(n);
             }
@@ -525,7 +545,13 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench { 22 } else { 49 }) {
+                if n == (if self.bench {
+                    30
+                } else if std::env::args().any(|a| a == "--city") {
+                    7
+                } else {
+                    57
+                }) {
                     window::quit()
                 }
             }
@@ -604,6 +630,15 @@ impl EventHandler for App {
                 self.locked = !s.pause;
                 self.samples.clear()
             }
+            K::F10 => {
+                s.quality = 0;
+                s.scale = 0.67;
+                s.distance = 0.78;
+                s.cine = false;
+                s.auto = true;
+                s.menu_dirty = true;
+                s.toast("Профиль «Ноутбук» • авторазрешение".into());
+            }
             K::F11 => s.toggle_full(),
             K::P | K::F8 => {
                 let panel = if k == K::P { 5 } else { 6 };
@@ -680,11 +715,37 @@ impl EventHandler for App {
                 s.keys.clear();
                 self.capture()
             }
-            K::F | K::G => {
+            K::F | K::G if s.city.driver.is_none() => {
+                s.city.gun = 0;
+                s.city.aim = false;
+                s.city.fire = false;
                 s.prepare(if k == K::F { 1 } else { 2 });
                 self.capture()
             }
             K::F7 => s.arena(),
+            K::M => s.solara(),
+            K::U if s.city.driver.is_some() => s.tune_car(),
+            K::E if city::here(s.feet) && !s.riding => s.enter_car(&self.r.blocks),
+            K::J | K::N if city::here(s.feet) => s.city_job(k == K::N),
+            K::Key1 | K::Key2 | K::Key3
+                if city::here(s.feet) && s.city.driver.is_none() && !s.riding =>
+            {
+                s.city.gun = if k == K::Key1 {
+                    1
+                } else if k == K::Key2 {
+                    2
+                } else {
+                    0
+                };
+                s.stop_gesture();
+                s.play.act = 0;
+                s.city.fire = false;
+                s.city.trigger = false;
+                s.city.aim = false;
+                s.city.reload = 0.;
+                s.menu_dirty = true;
+            }
+            K::T if s.city.gun > 0 => s.city.reload = 1.,
             K::E => s.interaction(),
             K::F5 => s.visit(),
             K::V if !s.riding => s.chase = !s.chase,
@@ -771,7 +832,24 @@ impl EventHandler for App {
                 self.locked = !self.s.pause
             }
         } else {
+            if self.locked && self.s.city.gun > 0 && !self.s.play.wheel {
+                if b == MouseButton::Left {
+                    self.s.city.fire = true;
+                    self.s.city.trigger = true;
+                }
+                if b == MouseButton::Right {
+                    self.s.city.aim = true;
+                }
+            }
             self.capture()
+        }
+    }
+    fn mouse_button_up_event(&mut self, b: MouseButton, _: f32, _: f32) {
+        if b == MouseButton::Left {
+            self.s.city.fire = false;
+        }
+        if b == MouseButton::Right {
+            self.s.city.aim = false;
         }
     }
     fn mouse_wheel_event(&mut self, _: f32, y: f32) {
@@ -793,6 +871,9 @@ impl EventHandler for App {
         if !self.check {
             self.s.play.wheel = false;
             self.s.play.act = 0;
+            self.s.city.aim = false;
+            self.s.city.fire = false;
+            self.s.city.trigger = false;
             self.s.focus = false;
             self.s.net.board = false;
             self.s.menu_dirty = true;
@@ -837,7 +918,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  V   •   0.5.3   •   Архипелаг".into(),
+        window_title: "Лагуна  V   •   0.6.0   •   Солара".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -856,7 +937,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna53", "../../outputs/Laguna53"]
+                let p = ["../Laguna6", "../../outputs/Laguna6"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -1653,5 +1734,147 @@ mod tests {
             assert!(g.v.iter().flatten().all(|x| x.is_finite()));
             assert!(g.i.len() > 3500)
         }
+    }
+
+    #[test]
+    fn solara_drive_stop_exit() {
+        let w = &scene().blocks;
+        let mut g = Game::new();
+        g.solara();
+        for _ in 0..40 {
+            g.tick(1. / 120., w);
+        }
+        assert_eq!(g.city.closest(g.feet), Some(0));
+        g.enter_car(w);
+        assert_eq!(g.city.driver, Some(0));
+        g.keys.insert(K::W);
+        let start = g.feet;
+        for _ in 0..202 {
+            g.tick(1. / 120., w);
+        }
+        assert!(start.z - g.feet.z > 9., "{:?} -> {:?}", start, g.feet);
+        let speed = g.city.cars[0].speed;
+        g.keys.remove(&K::W);
+        g.keys.insert(K::Space);
+        g.keys.insert(K::A);
+        for _ in 0..105 {
+            g.tick(1. / 120., w);
+        }
+        assert!(g.city.cars[0].speed < speed * 0.2);
+        assert!(g.city.cars[0].yaw < 0.);
+        g.enter_car(w);
+        assert!(g.city.driver.is_none());
+        assert!(!g.city.obstruct(g.feet, None, 0.2));
+    }
+    #[test]
+    fn solara_mission_points_and_access() {
+        let w = &scene().blocks;
+        let mut g = Game::new();
+        g.solara();
+        assert!(w.surface(city::O + vec3(24., 0., 24.), 0.2, 1.) > 6.);
+        for i in 0..30 {
+            g.city.job = i;
+            g.city_job(false);
+            for n in 0..g.city.count() {
+                g.city.stage = n;
+                let p = g.city.goal();
+                assert!(
+                    city::here(p) && w.surface(p, 0.2, 1.) < 2.1,
+                    "{i} / {n} {p:?}"
+                );
+            }
+            g.city.left = 0.001;
+            g.city_tick(0.01, w);
+            assert!(!g.city.active);
+        }
+    }
+    #[test]
+    fn solara_hit_reload_occlusion() {
+        let w = &scene().blocks;
+        let mut g = Game::new();
+        g.solara();
+        g.city.job = 2;
+        g.city_job(false);
+        let t = g.city.drone(g.time);
+        let aim = |p: Vec3, g: &mut Game| {
+            g.eye = p;
+            let f = (t - g.eye).normalize();
+            g.yaw = f.x.atan2(-f.z);
+            g.pitch = f.y.asin();
+            g.city.fire = true;
+            g.city.cool = 0.;
+            g.gun_tick(0.01, w);
+        };
+        aim(t + vec3(45., -2., -46.), &mut g);
+        assert_eq!(g.city.stage, 0);
+        aim(t + vec3(0., -2., 7.), &mut g);
+        assert_eq!(g.city.stage, 1);
+        assert_eq!(g.city.mag[1], 28);
+        g.city.mag[1] = 0;
+        g.city.cool = 0.;
+        g.gun_tick(0.01, w);
+        assert!(g.city.reload > 0.);
+        g.gun_tick(1.1, w);
+        assert_eq!(g.city.mag[1], 30);
+        g.reset();
+        assert!(!g.city.active && g.city.gun == 0 && !g.city.fire);
+    }
+    #[test]
+    fn solara_weapon_mesh() {
+        let mut g = Game::new();
+        g.solara();
+        for avatar in 0..12 {
+            g.avatar = avatar;
+            for kind in 0..3 {
+                g.city.gun = kind;
+                for head in [true, false] {
+                    let m = body(&g, head);
+                    assert!(m.v.iter().flatten().all(|n| n.is_finite()));
+                    assert!(m.i.iter().all(|i| (*i as usize) < m.v.len()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn solara_campaign_rewards_and_tuning() {
+        let w = &scene().blocks;
+        let mut g = Game::new();
+        g.solara();
+        for i in 0..city::TITLES.len() {
+            assert_eq!(g.city.job, i);
+            g.city_job(false);
+            for _ in 0..g.city.count() {
+                let target = g.city.goal();
+                g.feet = target;
+                g.eye = target + Vec3::Y * 1.67;
+                if i % 5 == 2 {
+                    g.city.driver = None;
+                    g.city.gun = 2;
+                    let t = g.city.drone(g.time);
+                    g.eye = t + vec3(0., -1., 3.);
+                    g.pitch = 1f32.atan2(3.);
+                    g.yaw = 0.;
+                    g.city.cool = 0.;
+                    g.city.fire = true;
+                } else if i % 5 == 3 {
+                    g.city.driver = Some((i * 3 + 1) % 16);
+                } else {
+                    g.city.driver = Some(0);
+                }
+                g.city_tick(0.008, w);
+            }
+            assert!(!g.city.active, "{} failed", city::TITLES[i]);
+        }
+        assert_eq!(g.city.done.count_ones(), 30);
+        let cash = g.city.cash;
+        for _ in 0..4 {
+            g.tune_car();
+        }
+        assert_eq!(cash - g.city.cash, 3000);
+        assert_eq!(g.city.tune, 3);
+        g.reset();
+        assert_eq!(g.city.tune, 3);
+        assert_eq!(g.city.done.count_ones(), 30);
     }
 }
