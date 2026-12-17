@@ -4,9 +4,11 @@
 
 ## Как играть
 
-[Установщик для Windows](https://github.com/serhii1staf/LYNA0-1/releases/download/v0.5.1/Laguna51-Setup.exe) · [Портативная версия](https://github.com/serhii1staf/LYNA0-1/releases/download/v0.5.1/Laguna51-Windows-x64.zip)
+[Установщик 0.5.2 для Windows](https://github.com/serhii1staf/LYNA0-1/releases/download/v0.5.2/Laguna52-Setup.exe) · [Восстановить ярлык](https://github.com/serhii1staf/LYNA0-1/releases/download/v0.5.2/Laguna52-Shortcut.exe) · [Портативная версия](https://github.com/serhii1staf/LYNA0-1/releases/download/v0.5.2/Laguna51-Windows-x64.zip)
 
-Для установки запустите Laguna51-Setup.exe и выберите «Установить и играть». Игра появится на рабочем столе под именем «Лагуна V». Файлы устанавливаются в %LOCALAPPDATA%\Programs\Laguna\0.5.1. При обновлении с 0.5.0 ярлык будет переключён на 0.5.1. Установщик копирует имя и настройки при их наличии, оставляет старую папку и снимки на месте. Для удаления закройте игру, при необходимости сохраните папку «Кадры», файлы player.txt и laguna.ini, затем удалите эту папку версии и её ярлык. Установщик не подписан цифровой подписью.
+Если установка оборвалась на «?????? V.lnk», нажмите Win + R и откройте папку `%LOCALAPPDATA%\Programs\Laguna\0.5.1`. Запустите Laguna.exe. Чтобы вернуть ярлык без повторного скачивания всей игры, запустите Laguna52-Shortcut.exe. Утилита проверит игру и данные перед созданием ярлыка. Если каких-то файлов нет, воспользуйтесь полным установщиком.
+
+Для установки запустите Laguna52-Setup.exe и выберите «Установить и играть». Игра 0.5.1 не изменилась. Установщик 0.5.2 создаст «Лагуна V» или «Laguna V» на рабочем столе. Если это невозможно, он попробует меню «Пуск». Игра запускается и без ярлыка. Файлы устанавливаются в %LOCALAPPDATA%\Programs\Laguna\0.5.1. При обновлении с 0.5.0 ярлык будет переключён на 0.5.1. Установщик копирует имя и настройки при их наличии, оставляет старую папку и снимки на месте. Для удаления закройте игру, при необходимости сохраните папку «Кадры», файлы player.txt и laguna.ini, затем удалите эту папку версии и её ярлык. Установщик не подписан цифровой подписью.
 
 Для запуска без установки распакуйте Laguna51-Windows-x64.zip целиком и откройте Laguna.exe рядом с каталогом data.
 
@@ -110,9 +112,9 @@
 
 ## Локальная сборка
 
-Распакуйте оба архива в общий каталог, сохранив имена папок Laguna51 и Laguna51-source. В Laguna51/data находятся готовые карты поверхностей, модели, шумы и PCM. Для компиляции они не нужны, а для теста и запуска нужны. В PATH нужен GNU dlltool для зависимостей TLS. Файл native/icon.o содержит ресурс значка Windows. Первое обращение Cargo к реестру может потребовать сеть.
+Распакуйте оба архива в общий каталог, сохранив имена папок Laguna51 и Laguna52-source. В Laguna51/data находятся готовые карты поверхностей, модели, шумы и PCM. Для компиляции они не нужны, а для теста и запуска нужны. В PATH нужен GNU dlltool для зависимостей TLS. Файл native/icon.o содержит ресурс значка Windows. Первое обращение Cargo к реестру может потребовать сеть.
 
-Из Laguna51-source в PowerShell
+Из Laguna52-source в PowerShell
 
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu test --release --locked
@@ -128,10 +130,16 @@ Copy-Item -LiteralPath ../Laguna51/data -Destination ./out/ -Recurse
 Для сборки установщика под Windows положите готовый архив с корнем Laguna51 рядом с исходниками. После этого выполните из папки исходников
 
 ```powershell
-./installer/Build.ps1 -GameZip ../Laguna51-Windows-x64.zip -Output ../Laguna51-Setup.exe
+./installer/Build.ps1 -GameZip ../Laguna51-Windows-x64.zip -Output ../Laguna52-Setup.exe -RepairOutput ../Laguna52-Shortcut.exe
 ```
 
 Мастер установки использует .NET Framework и встроенный компилятор C#. Сама игра написана на Rust.
+
+Для проверки обоих файлов на Windows в PowerShell 7 из каталога исходников выполните команду ниже. Тест использует отдельную папку со случайным именем, не меняет реальный рабочий стол и оставляет свою тестовую копию для проверки.
+
+```powershell
+./installer/Test.ps1 -Installer ../Laguna52-Setup.exe -Repair ../Laguna52-Shortcut.exe -Workspace ([IO.Path]::GetTempPath())
+```
 
 ## Устройство
 
