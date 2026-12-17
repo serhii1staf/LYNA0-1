@@ -1175,6 +1175,7 @@ impl Game {
             }
         }
         if city::here(self.feet)
+            && !self.riding
             && !self.pause
             && !self.net.board
             && !self.play.wheel
@@ -1187,14 +1188,21 @@ impl Game {
             a.x = (25. * a.k) as i32;
             a.y = h - (199. * a.k) as i32;
             a.rect(0, 0, 174, 174, ink);
-            let line = [80, 115, 124, 255];
-            for j in 0..7 {
-                let r = 14 + j * 24;
-                a.rect(r, 13, 3, 148, line);
-                a.rect(13, r, 148, 3, line);
+            static MAP: OnceLock<Vec<[u8; 4]>> = OnceLock::new();
+            let map = MAP.get_or_init(|| {
+                (0..86 * 86)
+                    .map(|i| {
+                        riviera::map_color(
+                            vec2((i % 86) as f32 - 42.5, (i / 86) as f32 - 42.5) * 4.72,
+                        )
+                    })
+                    .collect()
+            });
+            for (i, c) in map.iter().enumerate() {
+                a.rect(1 + (i % 86) as i32 * 2, 1 + (i / 86) as i32 * 2, 2, 2, *c);
             }
             let dot = |p: Vec3| {
-                let q = (p - city::O) * 0.5;
+                let q = (p - city::O) / 2.36;
                 (87 + q.x as i32, 87 + q.z as i32)
             };
             let (x, y) = dot(self.feet);

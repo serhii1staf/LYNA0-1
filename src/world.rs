@@ -15,10 +15,10 @@ pub fn noise(x: f32, z: f32) -> f32 {
     f(j) * (1. - v) + f(j + 1) * v
 }
 pub fn height(x: f32, z: f32) -> f32 {
-    let edge = (x - city::O.x).abs().max((z - city::O.z).abs());
-    if edge < 198. {
-        let d = (edge - 152.).max(0.);
-        return (1.8 - 0.156 * d - 0.042 * (d - 13.).max(0.).powi(2)).max(-42.);
+    if let Some(y) = riviera::terrain(x, z) {
+        if x > 320. {
+            return y;
+        }
     }
     let a = ((x + 148.).powi(2) + (z * 0.77).powi(2)).sqrt();
     let s = smooth(10., 85., x.abs() + z.abs());
@@ -44,6 +44,11 @@ pub fn height(x: f32, z: f32) -> f32 {
                     + noise(x * 0.062, z * 0.062) * 5.4
                     + noise(x * 0.113, z * 0.113) * 1.9,
             )
+        }
+    }
+    if x > 250. && x <= 320. {
+        if let Some(h) = riviera::terrain(x, z) {
+            y = y.max(h);
         }
     }
     let blend = village::yard(x, z);
@@ -206,6 +211,8 @@ impl World {
                 tree(&mut w, p, r.r(0.65, 1.48), r.r(-PI, PI))
             }
         }
+        // Keep the original reef and harbor layout independent of distant tree counts.
+        let mut r = Dice(2_627_435_542);
         for _ in 0..22000 {
             let p = level(vec3(r.r(-320., 20.), 0., r.r(-226., 226.)));
             if p.y > 1.49 + noise(p.x * 0.29, p.z * 0.29) * 0.66 && p.y < 31. {
@@ -372,7 +379,7 @@ impl World {
         grove::populate(&mut w);
         village::populate(&mut w);
         reef::populate(&mut w);
-        city::populate(&mut w);
+        riviera::populate(&mut w);
         w.blocks = collision::Field::new(&w.groups);
         w
     }

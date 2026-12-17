@@ -15,6 +15,7 @@ mod mesh;
 mod net;
 mod owner;
 mod play;
+mod riviera;
 use mesh::*;
 mod world;
 use world::*;
@@ -545,10 +546,10 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench {
-                    30
-                } else if std::env::args().any(|a| a == "--city") {
+                if n == (if std::env::args().any(|a| a == "--city") {
                     7
+                } else if self.bench {
+                    30
                 } else {
                     57
                 }) {
@@ -724,9 +725,19 @@ impl EventHandler for App {
             }
             K::F7 => s.arena(),
             K::M => s.solara(),
+            K::K => s.canal_trip(),
             K::U if s.city.driver.is_some() => s.tune_car(),
-            K::E if city::here(s.feet) && !s.riding => s.enter_car(&self.r.blocks),
-            K::J | K::N if city::here(s.feet) => s.city_job(k == K::N),
+            K::E if !s.riding
+                && s.city.driver.is_none()
+                && riviera::mooring(s.feet).is_some()
+                && vessel(s).pos().distance(s.eye) < 5.2 =>
+            {
+                s.interaction()
+            }
+            K::E if city::here(s.feet) && !s.riding && !s.swim && s.deck.is_none() => {
+                s.enter_car(&self.r.blocks)
+            }
+            K::J | K::N if city::here(s.feet) && !s.riding => s.city_job(k == K::N),
             K::Key1 | K::Key2 | K::Key3
                 if city::here(s.feet) && s.city.driver.is_none() && !s.riding =>
             {
@@ -918,7 +929,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  V   •   0.6.0   •   Солара".into(),
+        window_title: "Лагуна  V   •   0.7.0   •   Ривьера".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -937,7 +948,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna6", "../../outputs/Laguna6"]
+                let p = ["../Laguna7", "../../outputs/Laguna7"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -1761,17 +1772,108 @@ mod tests {
             g.tick(1. / 120., w);
         }
         assert!(g.city.cars[0].speed < speed * 0.2);
-        assert!(g.city.cars[0].yaw < 0.);
+        assert!(g.city.cars[0].yaw < riviera::parking(0).1 - 0.001);
         g.enter_car(w);
         assert!(g.city.driver.is_none());
         assert!(!g.city.obstruct(g.feet, None, 0.2));
+    }
+    #[test]
+    fn solara_drive_over_all_bridges() {
+        let w = &scene().blocks;
+        for z in [-69., 0., 69.] {
+            for dir in [-1., 1.] {
+                let mut g = Game::new();
+                g.solara();
+                for car in &mut g.city.cars {
+                    car.pos = Vec3::ZERO;
+                }
+                let center = riviera::canal(z);
+                let start = vec3(center.x - 23. * dir, city::O.y, center.y + 2.71 * dir);
+                g.city.cars[0].pos = start;
+                g.city.cars[0].yaw = dir * PI * 0.5;
+                g.city.driver = Some(0);
+                g.feet = start;
+                g.keys.insert(K::W);
+                for _ in 0..570 {
+                    g.drive_city(1. / 120., w);
+                    if (g.feet.x - center.x) * dir > 21. {
+                        break;
+                    }
+                }
+                assert!(
+                    (g.feet.x - center.x) * dir > 21.,
+                    "{start:?} blocked at {:?}",
+                    g.feet
+                );
+            }
+        }
+    }
+    #[test]
+    fn solara_disembark_and_walk() {
+        let w = &scene().blocks;
+        for (s, z) in [(-1., 42.), (1., -40.)] {
+            let mut g = Game::new();
+            g.canal_trip();
+            g.ship = riviera::canal(z);
+            g.ship.x += 4. * s;
+            g.local_board();
+            assert!(!g.riding && !g.swim);
+            let mut q = g.feet;
+            assert_eq!(w.footstep(q, 0.), audio::WOOD);
+            for sign in [s, -s] {
+                for _ in 0..50 {
+                    let old = q;
+                    q.x += sign * 0.09;
+                    let top = w.walk(old, &mut q, &mut g.vel, false, 0.);
+                    assert!((old.x - q.x).abs() > 0.08, "blocked {old}");
+                    q.y = top;
+                }
+            }
+            g.eye = q + Vec3::Y * 1.68;
+            g.transit = 0.;
+            g.board();
+            assert!(g.riding);
+        }
+        for (x, z) in [(128., -13.), (129., 11.), (120., 34.)] {
+            let mut p = city::O + vec3(x, 0.12, z);
+            for _ in 0..100 {
+                let old = p;
+                p.x += 0.1;
+                p.y = w.walk(old, &mut p, &mut Vec3::default(), false, 0.);
+                assert!((1.78..2.1).contains(&p.y), "pier {p:?}");
+            }
+        }
+    }
+    #[test]
+    fn solara_canal_navigation() {
+        let w = &scene().blocks;
+        let mut g = Game::new();
+        g.canal_trip();
+        assert!(g.riding);
+        g.keys.insert(K::W);
+        let start = g.ship.y;
+        for _ in 0..240 {
+            g.tick(1. / 120., w);
+        }
+        assert!(g.ship.y < start - 9.);
+        for i in -166..=166 {
+            let s = riviera::canal(i as f32);
+            assert!(
+                !w.hull_hits(vec3(s.x, 0., s.y), forward(s.z), Vec3::ZERO),
+                "hit at {i}"
+            );
+        }
+        g.net.joined = true;
+        let ship = g.ship;
+        g.canal_trip();
+        assert_eq!(ship, g.ship);
     }
     #[test]
     fn solara_mission_points_and_access() {
         let w = &scene().blocks;
         let mut g = Game::new();
         g.solara();
-        assert!(w.surface(city::O + vec3(24., 0., 24.), 0.2, 1.) > 6.);
+        assert!(w.surface(city::O + vec3(1., 3., 0.), 0.2, 1.) > 5.);
         for i in 0..30 {
             g.city.job = i;
             g.city_job(false);
@@ -1779,7 +1881,7 @@ mod tests {
                 g.city.stage = n;
                 let p = g.city.goal();
                 assert!(
-                    city::here(p) && w.surface(p, 0.2, 1.) < 2.1,
+                    city::here(p) && (w.surface(p, 0.2, 1.) - p.y).abs() < 0.3,
                     "{i} / {n} {p:?}"
                 );
             }
@@ -1805,7 +1907,7 @@ mod tests {
             g.city.cool = 0.;
             g.gun_tick(0.01, w);
         };
-        aim(t + vec3(45., -2., -46.), &mut g);
+        aim(t + vec3(-42., -2., 0.), &mut g);
         assert_eq!(g.city.stage, 0);
         aim(t + vec3(0., -2., 7.), &mut g);
         assert_eq!(g.city.stage, 1);

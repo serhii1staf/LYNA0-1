@@ -2,6 +2,7 @@ in vec3 P,N,C;
 in vec2 uv;
 flat in int id;
 out vec4 frag;
+layout(binding=15) uniform sampler2D district;
 vec3 perturb(vec3 n,vec2 st,vec2 nm){
  vec3 dx=dFdx(P),dy=dFdy(P);
  vec2 a=dFdx(st),b=dFdy(st);
@@ -189,14 +190,14 @@ void main(){
  vec3 emissive=vec3(0.);
  float pane=0.;
  if(id==44||id==45||id==54){
-  vec2 p=P.xz-vec2(488.,-168.),b=abs(mod(p+24.,48.)-24.);
-  float r=min(b.x,b.y),t=max(b.x,b.y);
+  vec2 p=P.xz-vec2(488.,-168.);
+  float r=id==54?3.:abs(uv.y-.5)*12.,t=14.;
   float grain=texture(noiseTex,p*.169).r-.5;
   float stains=texture(noiseTex,p*.012).g-.5;
   float gloss=smoothstep(.11,.35,stains+grain*.16);
   if(id==44||id==54){
    float sand=texture(noiseTex,p*2.7).r-.5;
-   albedo=vec3(.285,.291,.304)*(1.+grain*.17+stains*.11+sand*.4-.26*gloss);
+   albedo=vec3(.249,.248,.265)*(1.+grain*.17+stains*.11+sand*.4-.26*gloss);
    float aa=clamp(fwidth(r),.02,.43);
    float amber=(1.-smoothstep(.054,.055+aa,abs(r-.127)))*smoothstep(7.,8.,t);
    float painted=(1.-smoothstep(.052,.06+aa,abs(r-5.91)))*smoothstep(7.,7.5,t);
@@ -211,12 +212,15 @@ void main(){
    }
    n=normalize(n+vec3(grain,0.,stains)*.12);
   }else{
-   vec2 crack=abs(fract(p*.79)-.5);
-   albedo*=1.+grain*.15+stains*.1-.21*smoothstep(.481,.496,max(crack.x,crack.y))*(1.-smoothstep(12.,50.,dist));
-   ao*=1.-.61*exp(-abs(r-11.)*1.9);wet=.12;
+   vec2 blocks=p*vec2(1.69,2.39);
+   blocks.x+=floor(blocks.y)*.5;
+   vec2 crack=abs(fract(blocks)-.5);
+   float variation=texture(noiseTex,floor(blocks)*.041).g;
+   albedo=vec3(.742,.584,.499)*(.886+grain*.112+stains*.115+.205*variation-.26*smoothstep(.441,.495,max(crack.x,crack.y))*(1.-smoothstep(7.,35.,dist)));
+   wet=.08;
   }
-  float lane=length(vec2(r-6.,t-10.));
-  emissive+=albedo*vec3(.81,.393,.178)*(1.-day)*exp(-.36*lane);
+  float lane=length(vec2(r-6.,mod(P.z+10.,20.)-10.));
+  emissive+=albedo*vec3(.96,.542,.26)*(1.-day)*exp(-.36*lane);
   if(id==54){
     vec2 xy=abs(uv*2.-1.);
     float k=1.-smoothstep(.68,1.,max(xy.x,xy.y)+.125*dot(xy,xy));
@@ -245,6 +249,55 @@ void main(){
   albedo=mix(albedo,vec3(.105,.222,.276)*(.75+.35*lightOn),pane);
   rough=mix(.58,.102,pane);ao*=.65+.35*smoothstep(.0,.9,P.y-2.);
  }
+
+ if(id==64){
+   vec2 b=uv*2.-1.;
+   float field=texture(noiseTex,uv*.073+vec2(.241,.219)).r;
+   float detail=texture(noiseTex,uv*.31+vec2(.012,.04)).g;
+   if(dot(b,b)>.19+.73*field+.36*detail)discard;
+   albedo*=.48+.43*field+.42*detail;
+   n=normalize(n+vec3(.41*b.x,.73*detail-.39,.73*field-.38));
+   ao=.43+.57*uv.y;
+ }
+ if(id==58||id==60||id==59||id==61||id==63){
+  vec2 st=abs(n.y)>.7?P.xz:vec2(abs(n.z)>.68?P.x:P.z,P.y);
+  float grit=texture(noiseTex,st*1.31).x-.5;
+  float fade=1.-smoothstep(38.,102.,dist);
+  albedo*=.986+grit*.11;
+  if(id==59){
+    vec2 tile=uv*vec2(51.,17.);
+    float ridge=cos(6.28318*tile.x);
+    albedo*=1.-fade*(.109+ridge*.103+.29*smoothstep(.854,.983,fract(tile.y)));
+    albedo*=.87+.17*texture(noiseTex,floor(tile)*.011).b;
+    n=normalize(n+vec3(.16*ridge,0.,.105*ridge)*fade);
+  }
+  if(id==60){
+    vec2 b=st*vec2(1.45,2.94);
+    b.x+=floor(b.y)*.5;
+    vec2 seam=abs(fract(b)-.5);
+    albedo*=.88+.18*texture(noiseTex,floor(b)*.014).g-.31*smoothstep(.43,.493,max(seam.x,seam.y))*fade;
+    albedo*=.68+.32*smoothstep(-.1,1.9,P.y);
+  }
+  if(id==61){
+    float petals=texture(noiseTex,st*.495).x;
+    albedo*=.49+petals*.64;
+    n=normalize(n+fade*vec3(grit,.146,petals-.51));
+    leaf=true;
+  }
+  if(id==63)albedo*=1.-.25*fade*smoothstep(.61,.96,fract(P.y*12.));
+ }
+ if(id==62){
+  pane=.77;rough=.145;
+  float curtain=.24+.76*smoothstep(.03,.22,min(uv.x,1.-uv.x));
+  albedo+=vec3(.28,.21,.145)*(1.-curtain)*(.71+.29*cos(uv.x*127.));
+  ao*=.56+.44*curtain;
+  albedo*=.62+.35*uv.y;
+  float warm=fract(sin(dot(floor(P.xz/4.),vec2(18.3,73.11))+floor(P.y*.29))*138.37);
+  vec2 room=P.xz-v.xz*1.37/max(abs(dot(n,v)),.36);
+  float blind=texture(noiseTex,room*.03).r;
+  emissive+=mix(vec3(.026,.045,.05),vec3(.163,.107,.058),smoothstep(.28,.72,blind))*(.42+.48*uv.y)*day;
+  emissive+=vec3(1.,.536,.149)*step(.488,warm)*(.08+.21*uv.y)*(1.-day);
+ }
  if(id==57){
  float lights=mod(T+step(.5,abs(n.x))*7.,14.);
  bool activeLamp=C.g>.87?lights<5.8:(C.b>.12?lights>=5.8&&lights<7.:lights>=7.);
@@ -253,8 +306,33 @@ void main(){
  }
  if(id==48)emissive+=C*(2.35-day*1.89);
  if(id==49){pane=1.;rough=.125;}if(id==55){rough=.23;metal=.24;}
- vec3 alb=albedo*albedo;
  float oc=pass==1?1.:visibility(P,n);
+ vec2 townUV=(P.xz-vec2(488.,-168.))/384.+.5;
+ if(max(abs(townUV.x-.5),abs(townUV.y-.5))<.499){
+  if(id==0||id==44||id==45||id==54){
+   float baseAO=texture(district,townUV).r;
+   ao*=baseAO;oc*=mix(.3,1.,baseAO);
+   if(id==0){
+    float slope=smoothstep(.41,.79,n.y);
+    float fleck=texture(noiseTex,P.xz*.09).r;
+    albedo=mix(albedo,vec3(.355,.489,.156)*(.69+.74*fleck),slope*smoothstep(.65,1.46,P.y)*.97);
+   }
+  }
+  if(pass==0&&quality>0.&&dist>23.&&P.y>-.04&&id!=64){
+   float pen=0.;
+   for(int j=0;j<5;j++){
+    float reach=3.4+float(j)*5.34;
+    float top=textureLod(district,townUV+sun.xz*reach/384.,1.+float(j)*.31).g*63.75;
+    pen=max(pen,smoothstep(.15,2.35,top-P.y-sun.y*reach));
+   }
+   oc*=1.-.78*pen*smoothstep(23.,67.,dist);
+  }
+  if(id==58||id==59||id==60||id==62){
+    albedo*=.93;
+    ao*=.61+.39*smoothstep(.0,1.1,P.y-1.89);
+  }
+ }
+ vec3 alb=albedo*albedo;
  float nl=dot(n,sun);
  float lit=max(.0,nl);
  if(leaf)lit=.33+.73*abs(nl);
@@ -292,13 +370,23 @@ void main(){
   float h=atan(reflDir.z,reflDir.x);
   float silo=.066+.25*fract(sin(floor(h*10.1)*15.57)*12.3);
   vec3 skyline=sky(reflDir)*vec3(.47,.69,.86)*mix(.077,.85,smoothstep(silo-.012,silo+.012,reflDir.y));
+  if(id==62 && pass==0 && quality>0. && dist<90.){
+    float wall=0.;
+    for(int j=0;j<4;j++){
+      float s=5.+float(j)*7.3;
+      float top=textureLod(district,townUV+reflDir.xz*s/384.,1.).g*63.75;
+      wall=max(wall,smoothstep(-.3,1.2,top-P.y-reflDir.y*s));
+    }
+    vec3 brick=mix(vec3(.079,.115,.094),vec3(.42,.226,.139),texture(noiseTex,reflDir.xz*.43).a);
+    skyline=mix(skyline,mix(sky(reflDir)*vec3(.38,.59,.71),brick*day,wall)*(.81+.19*oc),1.-smoothstep(39.,90.,dist));
+  }
   color+=skyline*(.27+.64*pow(1.-nv,2.))*pane;
  }
  color+=emissive;
  if(P.y<0.){
  color*=vec3(.68,.87,.94)*(.61+caustic(P)*2.91*oc)*exp(P.y*vec3(.116,.051,.039));}
  if(submerged)color=underwater(color,-v,dist);
- else color=mix(horizon(),color,exp(-.00166*dist-.0000030*dist*dist));
+ else {float f=1.-.69*smoothstep(220.,360.,P.x);color=mix(horizon(),color,exp((-0.00166*dist-0.0000030*dist*dist)*f));}
  if(id==30)color+=alb*.24*strength();
  if(id==55){vec3 ray=reflect(-v,n);float h=atan(ray.z,ray.x);float b=.11+.36*fract(sin(floor(h*11.)*11.71)*174.2);float mask=smoothstep(b-.05,b+.05,ray.y);color+=mix(vec3(.044,.065,.084)*strength(),sky(ray),mask)*(.081+.42*pow(1.-nv,3.));} if(id==15 && !submerged){
  float edge=.068+.59*pow(1.-nv,3.);

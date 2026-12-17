@@ -547,48 +547,48 @@ impl Game {
             self.pause = false;
             self.blend = 0.;
             match n {
-                50 => {
-                    self.eye = city::O + vec3(-135., 61., 205.);
-                    self.yaw = 0.52;
-                    self.pitch = -0.318;
-                    self.play.hide = true;
-                }
-                51 => {
-                    self.eye = city::O + vec3(1.13, 1.34, 115.912);
-                    self.yaw = 2.33;
-                    self.pitch = -0.124;
-                }
                 52 | 53 => {
                     self.city.driver = Some(0);
-                    self.feet = self.city.cars[0].pos;
-                    self.eye = self.feet + vec3(-0.385, 1.197, -0.085);
+                    let c = self.city.cars[0];
+                    self.feet = c.pos;
+                    self.eye = self.feet + Vec3::Y * 1.197 - forward(c.yaw).cross(Vec3::Y) * 0.385
+                        + forward(c.yaw) * 0.085;
                     self.zoom = if n == 52 { 1. } else { 0. };
-                    self.yaw = 0.;
+                    self.yaw = c.yaw;
                     self.pitch = if n == 53 { -0.076 } else { -0.098 };
                     self.city_job(false);
                 }
-                54 | 55 => {
-                    self.city.gun = if n == 54 { 2 } else { 1 };
-                    self.feet = city::O + vec3(-94., 0., 110.);
-                    self.eye = self.feet + Vec3::Y * 1.68;
-                    self.yaw = -0.14;
-                    self.pitch = 0.13;
+                54 => {
+                    self.city.gun = 2;
                     self.city.job = 2;
                     self.city.active = true;
-                    self.city.left = 151.;
-                }
-                56 => {
-                    self.chase = true;
-                    self.zoom = 1.;
-                    self.yaw = 0.202;
-                    self.pitch = -0.014;
+                    self.city.left = 152.;
                 }
                 _ => {
-                    self.eye = city::O + vec3(0., 4., 78.);
-                    self.hour = 21.;
-                    self.exposure = 1.54;
-                    self.pitch = 0.14;
-                    self.yaw = -0.06;
+                    let (p, target) = match n {
+                        50 => {
+                            self.ship = riviera::canal(46.);
+                            self.ship.w = 7.;
+                            for (j, t) in self.trail.iter_mut().enumerate() {
+                                *t = riviera::canal(49. + j as f32 * 1.29);
+                                t.w = (1. - j as f32 * 0.036).max(0.);
+                            }
+                            (vec3(-22., 19., 100.), vec3(3., 2., 14.))
+                        }
+                        51 => (vec3(131., 15., 64.), vec3(117., 4., -9.)),
+                        55 => (vec3(140., 21., 118.), vec3(123., -2., -14.)),
+                        56 => (vec3(87., 110., 290.), vec3(0., 6., 0.)),
+                        _ => {
+                            self.hour = 19.55;
+                            self.exposure = 1.36;
+                            (vec3(0., 5., 52.), vec3(1., 6., -32.))
+                        }
+                    };
+                    self.eye = city::O + p;
+                    let d = (target - p).normalize();
+                    self.yaw = d.x.atan2(-d.z);
+                    self.pitch = d.y.asin();
+                    self.feet = Vec3::ZERO;
                 }
             }
             return;

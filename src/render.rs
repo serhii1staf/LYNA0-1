@@ -26,6 +26,7 @@ struct Batch {
 }
 pub struct Renderer {
     streets: city::Streets,
+    district_map: u32,
     solid: u32,
     shadow: u32,
     sea: u32,
@@ -94,7 +95,9 @@ impl Renderer {
                 let x = i as f32 * 32.;
                 let z = j as f32 * 32.;
                 let p = level(vec3(x + 16., 0., z + 16.));
-                let ct = if p.y < -37. {
+                let ct = if (p - city::O).xz().abs().max_element() < 190. {
+                    32
+                } else if p.y < -37. {
                     3
                 } else if p.distance(vec3(-118., 0., 0.)) < 227. {
                     48
@@ -106,6 +109,20 @@ impl Renderer {
             }
         }
         let w = worker.join().unwrap();
+        let neighborhood = riviera::district_map(&w);
+        let district_map = texture(15, gl::TEXTURE_2D, true, false);
+        gl::TexImage2D(
+            gl::TEXTURE_2D,
+            0,
+            gl::RG8 as _,
+            768,
+            768,
+            0,
+            gl::RG,
+            gl::UNSIGNED_BYTE,
+            neighborhood.as_ptr() as _,
+        );
+        gl::GenerateMipmap(gl::TEXTURE_2D);
         let ao = details::occlusion(&w);
         texture(13, gl::TEXTURE_2D, true, false);
         gl::TexImage2D(
@@ -120,7 +137,7 @@ impl Renderer {
             ao.as_ptr() as _,
         );
         gl::GenerateMipmap(gl::TEXTURE_2D);
-        let groups = w
+        let mut groups: Vec<Batch> = w
             .groups
             .into_iter()
             .map(|mut data| {
@@ -155,8 +172,11 @@ impl Renderer {
                 }
             })
             .collect();
+        // Opaque facades and roads hide much of the more costly foliage and terrain.
+        groups.sort_by_key(|b| b.data.kind != 19);
         gl::ClearColor(0., 0., 0., 0.);
         Self {
+            district_map,
             streets: city::Streets::new(),
             fence: std::ptr::null_mut(),
             cached_light: Mat4::ZERO,
@@ -214,6 +234,18 @@ impl Renderer {
     unsafe fn draw_world(&mut self, g: &Globals, pass: i32, eye: Vec3) {
         self.globals(g);
         gl::UseProgram(if pass == 2 { self.shadow } else { self.solid });
+        let urban = city::here(eye);
+        if urban {
+            self.streets.draw();
+        } else {
+            self.draw_ground(g, pass, eye);
+        }
+        self.draw_batches(g, pass, eye);
+        if urban {
+            self.draw_ground(g, pass, eye);
+        }
+    }
+    unsafe fn draw_ground(&self, g: &Globals, pass: i32, eye: Vec3) {
         for (index, (p, m)) in self.terrain.iter().enumerate() {
             if pass == 0 && self.stream.hidden.contains(&index) {
                 continue;
@@ -240,6 +272,8 @@ impl Renderer {
                 m.draw(1)
             }
         }
+    }
+    unsafe fn draw_batches(&mut self, g: &Globals, pass: i32, eye: Vec3) {
         let q = g.settings.x;
         for b in &mut self.groups {
             let kind = b.data.kind;
@@ -250,14 +284,20 @@ impl Renderer {
                 continue;
             }
             let range = (b.data.cutoff * g.travel.z.abs() * (0.76 + q * 0.15)).min(if pass == 2 {
-                59.
+                if eye.x > 267. && q > 0. {
+                    91.
+                } else {
+                    59.
+                }
             } else if pass == 1 {
                 155.
             } else {
                 700.
             });
-            let threshold = if kind == 19 {
-                [61., 155.]
+            let threshold = if kind == -4 {
+                [16., 44.]
+            } else if kind == 19 {
+                [42., 102.]
             } else if kind == 12 {
                 [12., 28.]
             } else if (13..=15).contains(&kind) {
@@ -297,6 +337,9 @@ impl Renderer {
                         );
                     }
                     let d = p.distance_squared(eye);
+                    if pass != 0 && kind == -4 && d > 36. * 36. {
+                        continue;
+                    }
                     if d > range * range {
                         continue;
                     }
@@ -318,7 +361,7 @@ impl Renderer {
                         2
                     };
                     if pass != 0 {
-                        l += 1
+                        l += if kind == 19 && d > 22. * 22. { 2 } else { 1 }
                     }
                     if kind == 1 && df > 145. {
                         l = 3;
@@ -339,7 +382,9 @@ impl Renderer {
             self.dynamic.draw(1);
         }
         self.items.draw(1);
-        self.streets.draw();
+        if !city::here(eye) {
+            self.streets.draw();
+        }
         if in_view(g.vp, vec3(2., 0., -12.), 12.) {
             self.pier.draw(1)
         }
@@ -410,6 +455,7 @@ impl Renderer {
             self.mirror = Target::new(mw, mw * 9 / 16, false)
         }
         self.items.upload(&play::objects(s));
+        bind(15, self.district_map);
         self.streets.update(s);
         self.dynamic.upload(&details::activity(s));
         let mut boats = [Ins::at(Vec3::ZERO); 3];
@@ -505,7 +551,16 @@ impl Renderer {
         let flip = vec3(1., -1., 1.);
         let mirror = proj * Mat4::look_to_rh(eye * flip, dir * flip, Vec3::Y);
         let (sun, day) = s.sun();
-        let sm = Mat4::orthographic_rh_gl(-41., 41., -41., 41., 0.1, 205.);
+        let radius = if eye.x > 267. && q > 0 {
+            if q >= 2 {
+                67.
+            } else {
+                52.
+            }
+        } else {
+            41.
+        };
+        let sm = Mat4::orthographic_rh_gl(-radius, radius, -radius, radius, 0.1, 205.);
         let lm = sm * Mat4::look_to_rh(sun * 101., -sun, Vec3::Y);
         let off = lm.transform_point3(eye);
         let steps = size as f32 * 0.5;

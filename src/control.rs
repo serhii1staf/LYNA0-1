@@ -355,6 +355,10 @@ impl Game {
             self.feet = o + forward(self.ship.z).cross(Vec3::Y) * 2.57 - Vec3::Y * 1.27;
             self.feet.y = self.feet.y.max(ground(self.feet));
             self.swim = self.feet.y < -1.;
+            if let Some(p) = riviera::mooring(o) {
+                self.feet = p;
+                self.swim = false;
+            }
             if (o.x - 8.92).abs() < 1.5 && (-21.4..-2.4).contains(&o.z) {
                 self.feet = vec3(4.18, 0.73, o.z);
                 self.swim = false

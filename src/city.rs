@@ -1,7 +1,7 @@
 use super::*;
 pub const O: Vec3 = vec3(488., 1.88, -168.);
 pub fn here(p: Vec3) -> bool {
-    (p - O).xz().abs().max_element() < 167.
+    (p - O).xz().length_squared() < 221. * 221.
 }
 const W: Vec3 = Vec3::ONE;
 const X: Vec3 = Vec3::X;
@@ -33,65 +33,7 @@ impl Mesh {
         }
     }
 }
-fn plan(i: i32, j: i32) -> (usize, f32) {
-    let seed = (i * 11 + j * 7 + i * j * 3).rem_euclid(13) as usize;
-    let h = if i == 0 && j == -1 {
-        83.
-    } else if i.abs() <= 1 && j.abs() <= 1 {
-        25. + (seed % 6) as f32 * 7.
-    } else {
-        7. + (seed % 7) as f32 * 3.
-    };
-    (seed, h)
-}
-pub fn support(p: Vec3, r: f32) -> Option<f32> {
-    let q = (p - O).xz();
-    if q.abs().max_element() > 151. {
-        return None;
-    }
-    let ij = (q / 48.).floor();
-    let a = (q - ij * 48. - 24.).abs();
-    if a.max_element() > 17.5 + r {
-        return Some(O.y);
-    }
-    let (seed, h) = plan(ij.x as i32, ij.y as i32);
-    if a.max_element() < 13. + r {
-        return Some(O.y + h + 0.25);
-    }
-    let local = q - ij * 48. - 24.;
-
-    for k in 0..4 {
-        let b = match k {
-            0 => local,
-            1 => vec2(-local.y, local.x),
-            2 => -local,
-            _ => vec2(local.y, -local.x),
-        };
-        if (seed + k) % 3 != 0 && (b - vec2(-16.62, 16.68)).length() < 0.10 + r {
-            return Some(O.y + 4.);
-        }
-        if (b - vec2(-2., 16.81))
-            .abs()
-            .cmple(vec2(2.17 + r, 0.457 + r))
-            .all()
-        {
-            return Some(O.y + 0.53);
-        }
-        if (b - vec2(-9., 15.))
-            .abs()
-            .cmple(vec2(1.28 + r, 0.31 + r))
-            .all()
-        {
-            return Some(O.y + 0.69);
-        }
-        if (b - vec2(16.7, 14.)).length() < 0.12 + r {
-            return Some(O.y + 5.9);
-        }
-    }
-    Some(O.y + 0.16)
-}
-
-fn shop(g: &mut Mesh, kind: usize, neon: Vec3, level: usize) {
+pub fn shop(g: &mut Mesh, kind: usize, neon: Vec3, level: usize) {
     let names = [
         "COSTA", "PALMA", "SOLARA", "LIDO", "MAREA", "ORO", "MARINA", "VISTA", "CAFE", "BAHIA",
     ];
@@ -145,229 +87,6 @@ fn shop(g: &mut Mesh, kind: usize, neon: Vec3, level: usize) {
         ),
     );
 }
-fn planter(g: &mut Mesh, k: usize) {
-    let mut rng = Dice(314159 + k as u32 * 742);
-    let p = vec3(-2., 0.161, 16.81);
-    g.block(
-        p + Y * 0.179,
-        vec3(2.17, 0.18, 0.457),
-        vec3(0.79, 0.723, 0.61),
-        18,
-    );
-    g.block(
-        p + Y * 0.358,
-        vec3(2.08, 0.014, 0.395),
-        vec3(0.171, 0.133, 0.106),
-        18,
-    );
-    for i in 0..34 {
-        let base = p + vec3(rng.r(-1.96, 1.96), 0.36, rng.r(-0.193, 0.193));
-        let dir = forward(i as f32 * 2.4);
-        let side = dir.cross(Y) * rng.r(0.10, 0.21);
-        let h = rng.r(0.421, 0.99);
-        let c = vec3(rng.r(0.13, 0.44), rng.r(0.394, 0.71), rng.r(0.114, 0.287));
-        g.surface(2, 3, 18, c, |u, v| {
-            base + dir * (v * v * 0.6)
-                + Y * (v * h - (2. * u - 1.).abs() * 0.06 - v.powi(3) * 0.21)
-                + side * (2. * u - 1.) * (v * PI).sin()
-        });
-        if i % 5 == 0 {
-            g.twig(
-                base + Y * (h * 0.57),
-                base + Y * (h * 0.77) + dir * 0.206,
-                0.049,
-                0.006,
-                vec3(1., 0.29, 0.05),
-                18,
-                6,
-            );
-        }
-    }
-}
-
-fn tower(seed: usize, h: f32, l: usize) -> Mesh {
-    let mut g = Mesh::default();
-    let paint = [
-        vec3(0.99, 0.90, 0.77),
-        vec3(0.85, 0.51, 0.38),
-        vec3(0.92, 0.95, 0.95),
-        vec3(0.49, 0.72, 0.71),
-        vec3(0.92, 0.76, 0.64),
-    ][seed % 5];
-    let neon = [GOLD, MINT, vec3(1., 0.28, 0.39)][seed % 3];
-    let width = if seed % 2 == 0 { 10.8 } else { 12.45 };
-    let cap = vec3(0.91, 0.90, 0.84);
-    let dark = vec3(0.15, 0.21, 0.25);
-    g.block(Y * 0.04, vec3(17.5, 0.12, 17.5), vec3(0.68, 0.68, 0.65), 45);
-    g.block(Y * 2.2, vec3(12.98, 2.06, 12.98), dark, 47);
-    g.block(Y * 4.2, vec3(13.62, 0.25, 13.62), paint, 18);
-    g.block(
-        Y * (h * 0.5 + 2.),
-        vec3(width, h * 0.5 - 2., width),
-        paint,
-        46,
-    );
-    g.block(Y * h, vec3(width + 0.46, 0.25, width + 0.46), cap, 18);
-    g.block(
-        Y * (h + 1.65),
-        vec3(width * 0.59, 1.5, width * 0.59),
-        dark,
-        46,
-    );
-    if h > 35. {
-        g.block(Y * (h + 3.5), vec3(4., 0.5, 4.), paint, 18);
-        g.twig(Y * (h + 4.), Y * (h + 14.), 0.22, 0.055, cap, 16, 6);
-        g.block(Y * (h + 14.), W * 0.19, vec3(1., 0.14, 0.08), 48);
-    }
-    for k in 0..4 {
-        let a = g.v.len();
-        g.block(
-            vec3(0., h - 0.26, width + 0.035),
-            vec3(width, 0.115, 0.08),
-            neon,
-            48,
-        );
-        if l < 2 {
-            let z = width + 0.06;
-            let kind = seed + k;
-            shop(&mut g, kind, neon, l);
-            if l == 0 {
-                planter(&mut g, kind);
-            }
-            if kind % 3 != 0 {
-                let pole = vec3(-16.62, 0.16, 16.68);
-                g.twig(pole, pole + Y * 3.92, 0.087, 0.069, dark, 16, 7);
-                g.block(pole + Y * 3.53, vec3(0.204, 0.48, 0.154), dark, 18);
-                for (i, col) in [vec3(0.09, 0.91, 0.62), GOLD, vec3(0.98, 0.14, 0.04)]
-                    .iter()
-                    .enumerate()
-                {
-                    let q = pole + Z * 0.164 + Y * (3.24 + 0.28 * i as f32);
-                    g.oval(q, vec3(0.114, 0.114, 0.03), *col, 57, 7);
-                }
-            }
-            g.block(vec3(0., 3.9, 13.17), vec3(13.18, 0.076, 0.21), neon, 48);
-            for x in [-12.45, -6.2, 0., 6.2, 12.45] {
-                g.block(vec3(x, 2., 13.08), vec3(0.29, 1.96, 0.41), cap, 18);
-            }
-            if seed % 3 == 0 {
-                for f in 2..((h / 3.) as usize) {
-                    g.block(
-                        vec3(0., f as f32 * 3. + 0.10, z),
-                        vec3(width, 0.119, 0.88),
-                        cap,
-                        18,
-                    );
-                    if l == 0 {
-                        g.block(
-                            vec3(0., f as f32 * 3. + 0.92, z + 0.8),
-                            vec3(width, 0.04, 0.04),
-                            dark,
-                            16,
-                        );
-                    }
-                }
-            } else {
-                for x in [-1., -0.43, 0.43, 1.] {
-                    g.block(
-                        vec3(x * (width - 0.31), h * 0.5 + 2.1, z),
-                        vec3(0.22, h * 0.5 - 2.1, 0.26),
-                        paint,
-                        18,
-                    );
-                }
-            }
-            let p = vec3(16.7, 0.16, 14.);
-            g.twig(p, p + Y * 5.65, 0.112, 0.062, dark, 18, 7);
-            g.twig(
-                p + Y * 5.55,
-                p + Y * 5.91 + X * 1.65,
-                0.072,
-                0.066,
-                dark,
-                16,
-                6,
-            );
-            g.block(
-                p + Y * 5.88 + X * 1.56,
-                vec3(0.62, 0.092, 0.181),
-                vec3(1., 0.85, 0.58),
-                48,
-            );
-            if l == 0 {
-                g.block(
-                    vec3(3., 3.12, 13.4),
-                    vec3(2.77, 0.18, 1.16),
-                    neon * 0.81,
-                    18,
-                );
-                for j in 0..10 {
-                    g.block(
-                        vec3(0.53 + j as f32 * 0.55, 2.99, 14.48),
-                        vec3(0.138, 0.21, 0.103),
-                        cap,
-                        18,
-                    );
-                }
-                for x in [2., 4.] {
-                    g.block(vec3(x, 1.41, 13.02), vec3(0.033, 1.26, 0.032), cap, 16);
-                }
-                for x in [-10., -8.] {
-                    g.block(vec3(x, 0.4, 15.), vec3(0.088, 0.23, 0.25), dark, 18);
-                }
-                for i in 0..4 {
-                    g.block(
-                        vec3(-9., 0.64, 14.8 + i as f32 * 0.155),
-                        vec3(1.28, 0.054, 0.065),
-                        vec3(0.62, 0.33, 0.17),
-                        34,
-                    );
-                }
-            }
-        }
-        g.place(a, Mat4::from_rotation_y(k as f32 * PI * 0.5));
-    }
-    g
-}
-pub fn populate(w: &mut World) {
-    let mut road = Mesh::default();
-    road.block(-Y * 0.025, vec3(151., 0.025, 151.), W, 44);
-    let group = w.group(vec![road], 216., 1280., 19);
-    w.add(group, Ins::at(O));
-    let mut rng = Dice(4199);
-    let mut types = std::collections::HashMap::new();
-    for i in -3..3 {
-        for j in -3..3 {
-            let (seed, h) = plan(i, j);
-            let p = O + vec3(i as f32 * 48. + 24., 0., j as f32 * 48. + 24.);
-            let group = *types.entry((seed, h as usize)).or_insert_with(|| {
-                w.group(
-                    (0..3).map(|l| tower(seed, h, l)).collect(),
-                    (h + 15.).max(26.),
-                    1160.,
-                    19,
-                )
-            });
-            w.add(group, Ins::at(p));
-            for k in 0..4 {
-                let a = k as f32 * PI * 0.5;
-                for t in [-7.5, 9.] {
-                    let b = p + Quat::from_rotation_y(a) * vec3(16., 0.14, t + rng.r(-1., 1.));
-                    w.add(
-                        (rng.unit() * 4.99) as usize,
-                        Ins::new(
-                            b,
-                            rng.r(0., TAU),
-                            W * rng.r(0.64, 0.96),
-                            W * rng.r(0.88, 1.15),
-                        ),
-                    );
-                }
-            }
-        }
-    }
-}
-
 // The coupe faces local -Z. The body profile doubles as a collision footprint.
 const PAINT: [Vec3; 7] = [
     vec3(0.89, 0.119, 0.062),
@@ -656,47 +375,29 @@ pub struct Car {
     route: f32,
     pub free: bool,
 }
-fn loop_road(k: f32, rad: f32) -> (Vec3, f32) {
-    let a = k.rem_euclid(8. * rad);
-    let side = (a / (2. * rad)).floor();
-    let t = a - side * 2. * rad;
-    let yaw = side * PI * 0.5;
-    (
-        O + Quat::from_rotation_y(-yaw) * vec3(-rad, 0., rad - t),
-        yaw,
-    )
-}
 fn cars() -> [Car; CARS] {
     std::array::from_fn(|i| {
         if i < PARKED {
-            let x = [4.7, -43.3, 52.7, -91.3, 100.7][i % 5];
-            let z = if i == 0 {
-                119.
-            } else {
-                -123. + 48. * ((i * 5 + i / 5) % 6) as f32
-            };
+            let (pos, yaw) = riviera::parking(i);
             Car {
-                pos: O + vec3(x, 0., z),
+                pos,
+                yaw,
                 free: true,
                 ..Default::default()
             }
         } else {
-            let route = (i % 4) as f32 * 2. * traffic_lane(i) + 21.;
-            let (pos, yaw) = loop_road(route, traffic_lane(i));
+            let route = (i - PARKED) as f32 * riviera::length(i) / 12. + 22.;
+            let (pos, yaw) = riviera::traffic(i, route);
             Car {
                 pos,
                 yaw,
-                speed: 7.5 + (i % 3) as f32,
+                speed: 7.8 + (i % 3) as f32,
                 route,
                 free: false,
             }
         }
     })
 }
-fn traffic_lane(i: usize) -> f32 {
-    (1 + (i - PARKED) / 4) as f32 * 48. - 2.62
-}
-
 #[derive(Default)]
 pub struct District {
     pub cars: [Car; CARS],
@@ -799,44 +500,7 @@ impl District {
         if self.job % 5 == 3 && self.stage == 0 {
             return self.cars[(self.job * 3 + 1) % PARKED].pos;
         }
-        let k = self.job / 5;
-        let n = self.stage as i32;
-        let (x, z) = match self.job % 5 {
-            1 => {
-                let r = if k % 2 == 0 { 2 } else { 3 };
-                [
-                    (-r, 2),
-                    (-r, -1),
-                    (0, -1),
-                    (0, -r),
-                    (r, -r),
-                    (r, 1),
-                    (1, 1),
-                    (1, 3),
-                ][self.stage % 8]
-            }
-            2 => ((k as i32 - 3).max(-2), 2 - n),
-            4 if n == 0 => (1, k as i32 - 3),
-            _ => (
-                (self.job as i32 * 3 + n * 5).rem_euclid(7) - 3,
-                (self.job as i32 * 5 + n * 3).rem_euclid(7) - 3,
-            ),
-        };
-        let p = vec2(x as f32, z as f32) * 48.;
-        let p = if self.job % 5 == 1 {
-            match k / 2 {
-                1 => vec2(-p.y, p.x),
-                2 => -p,
-                _ => p,
-            }
-        } else {
-            p
-        };
-        O + vec3(
-            if k % 2 == 1 { -p.x } else { p.x },
-            0.,
-            p.y.clamp(-144., 144.),
-        )
+        riviera::waypoint(self.job, self.stage)
     }
     pub fn drone(&self, t: f32) -> Vec3 {
         self.goal()
@@ -872,12 +536,35 @@ impl Game {
     pub fn solara(&mut self) {
         self.reset();
         self.city.cars = cars();
-        self.feet = O + vec3(2.8, 0., 121.32);
+        let c = self.city.cars[0];
+        let f = forward(c.yaw);
+        self.feet = c.pos - f * 2.32 - f.cross(Y) * 1.85;
         self.eye = self.feet + Y * 1.68;
-        self.yaw = 0.357;
+        self.yaw = c.yaw + 0.312;
         self.pitch = -0.105;
         self.hour = 14.22;
-        self.toast("Солара   •   E  Угнать купе     J  Взять заказ".into())
+        self.toast(
+            if self.net.joined {
+                "Солара   •   E  Угнать купе     J  Взять заказ"
+            } else {
+                "Солара   •   E  Купе     J  Заказ     K  Катер в канале"
+            }
+            .into(),
+        )
+    }
+    pub fn canal_trip(&mut self) {
+        if self.net.joined {
+            self.toast("Быстрый старт на катере доступен в одиночной игре".into());
+            return;
+        }
+        self.reset();
+        self.ship = riviera::canal(91.);
+        self.helm.drift = 0.;
+        self.trail.fill(Vec4::ZERO);
+        self.net.seat = 0;
+        self.feet = vec3(self.ship.x, 0., self.ship.y);
+        self.embark(0);
+        self.toast("Большой канал   •   WASD  Катер     E  Выйти     M  В город".into());
     }
     pub fn enter_car(&mut self, blocks: &collision::Field) {
         if let Some(i) = self.city.driver {
@@ -886,7 +573,7 @@ impl Game {
             for off in [-f.cross(Y) * 1.58, f.cross(Y) * 1.58, -f * 2.89, f * 2.89] {
                 let p = c.pos + off;
                 let h = blocks.surface(p, 0.32, 1.7);
-                if h > O.y + 0.45 || self.city.obstruct(p, None, 0.24) {
+                if (h - c.pos.y).abs() > 0.63 || self.city.obstruct(p, None, 0.24) {
                     continue;
                 }
                 self.city.driver = None;
@@ -952,11 +639,12 @@ impl Game {
         self.vel = self
             .vel
             .lerp(aim * c.speed, 1. - (-dt * (12. - brake * 8.)).exp());
-        let p = c.pos + self.vel * dt;
+        let mut p = c.pos + self.vel * dt;
+        p.y = riviera::roadway(p).unwrap_or(c.pos.y);
         let blocked = [-1.37, 0., 1.37].iter().any(|d| {
             let q = p + aim * *d;
-            (q - O).xz().abs().max_element() > 149.5
-                || blocks.surface(q, 1.02, 1.4) > O.y + 0.3
+            riviera::roadway(q)
+                .is_none_or(|h| (h - p.y).abs() > 0.54 || blocks.surface(q, 0.82, 1.4) > h + 0.44)
                 || self.city.obstruct(q, Some(i), 0.95)
         });
         if blocked {
@@ -1058,7 +746,7 @@ impl Game {
                 continue;
             }
             c.route += dt * c.speed;
-            let (p, yaw) = loop_road(c.route, traffic_lane(i));
+            let (p, yaw) = riviera::traffic(i, c.route);
             c.pos = p;
             c.yaw += ((yaw - c.yaw + PI).rem_euclid(TAU) - PI) * (1. - (-dt * 9.).exp());
         }
@@ -1424,7 +1112,7 @@ impl Streets {
             if dist > 169. {
                 continue;
             }
-            let mut ins = Ins::new(c.pos, -c.yaw, W, PAINT[i % 7]);
+            let mut ins = Ins::rot(c.pos, riviera::tilt(c.pos, c.yaw), W, PAINT[i % 7]);
             ins.color.w = 4.;
             ins.tr.x_axis.w = -c.route / 0.345;
             if s.city.driver == Some(i) && s.zoom < 0.17 {
@@ -1439,8 +1127,11 @@ impl Streets {
         }
         for i in 0..84 {
             let k = i as f32;
-            let rad = 48. * ((i % 3 + 1) as f32) - 8.7;
-            let (p, yaw) = loop_road(s.time * (1.22 + 0.12 * (i % 4) as f32) + k * 74.32, rad);
+            let (p, yaw) = riviera::path(
+                i,
+                s.time * (1.22 + 0.12 * (i % 4) as f32) + k * 74.32,
+                if i % 3 == 1 { 6.94 } else { -6.98 },
+            );
             if p.distance_squared(s.eye) < (if s.quality == 0 { 42. * 42. } else { 83. * 83. }) {
                 batches[2].push(Ins::new(
                     p + Y * 0.16,

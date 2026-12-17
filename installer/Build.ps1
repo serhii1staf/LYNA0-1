@@ -13,12 +13,12 @@ try {
     $zip=[IO.Compression.ZipFile]::OpenRead($GameZip)
     try {
         $lines=foreach($entry in $zip.Entries) {
-            if(!$entry.FullName.StartsWith('Laguna6/') -or $entry.FullName.Contains('..')){throw 'Unexpected installation path'}
+            if(!$entry.FullName.StartsWith('Laguna7/') -or $entry.FullName.Contains('..')){throw 'Unexpected installation path'}
             if(!$entry.Name){continue}
             $stream=$entry.Open()
             try {$digest=[Convert]::ToBase64String($sha.ComputeHash($stream))}
             finally {$stream.Dispose()}
-            "$digest`t$($entry.FullName.Substring('Laguna6/'.Length))"
+            "$digest`t$($entry.FullName.Substring('Laguna7/'.Length))"
         }
     } finally {$zip.Dispose()}
     $lines+=[Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($icon)))+"`tLagunaOcean.ico"
