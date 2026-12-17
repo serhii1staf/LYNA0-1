@@ -1,0 +1,1020 @@
+#![windows_subsystem = "windows"]
+#![allow(dead_code)]
+use glam::*;
+use miniquad::{window, EventHandler, KeyCode as K, KeyMods, MouseButton};
+use std::{
+    f32::consts::{PI, TAU},
+    io::Write,
+    time::{Duration, Instant},
+};
+mod heroes;
+mod mesh;
+mod net;
+use mesh::*;
+mod world;
+use world::*;
+mod details;
+mod gpu;
+mod reef;
+mod render;
+mod stream;
+use render::*;
+mod collision;
+mod control;
+mod grove;
+mod village;
+use control::*;
+mod craft;
+use craft::*;
+mod audio;
+mod menu;
+fn read(name: &str) -> Vec<u8> {
+    std::fs::read(format!("data/{name}")).unwrap_or_else(|e| panic!("{name} {e}"))
+}
+fn log(msg: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("session.log")
+    {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+struct App {
+    r: Renderer,
+    s: Game,
+    frame: u32,
+    check: bool,
+    bench: bool,
+    last: Instant,
+    audio: Option<std::sync::mpsc::SyncSender<audio::State>>,
+    samples: Vec<f32>,
+    locked: bool,
+    photo: bool,
+    drive: bool,
+    crew: Vec<Game>,
+    ride_frames: u32,
+    coop_time: Instant,
+}
+impl App {
+    fn new(check: bool, bench: bool) -> Self {
+        let r = unsafe { Renderer::new() };
+        let mut s = Game::new();
+        if std::env::args().any(|a| a == "--ultra") {
+            s.quality = 3;
+            s.scale = 1.22;
+        }
+        if std::env::args().any(|a| a == "--max") {
+            s.quality = 4;
+            s.scale = 1.;
+            s.distance = 1.20;
+        }
+        if !check && !std::env::args().any(|a| a == "--drive") {
+            s.load();
+            s.net.load()
+        }
+        let audio = if !check || bench {
+            Some(audio::start())
+        } else {
+            None
+        };
+        let mut crew = vec![];
+        if std::env::args().any(|a| a == "--coop") {
+            let room = format!(
+                "QA{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .subsec_nanos()
+            );
+            let names = ["Мая", "Лев", "Искра", "Дана", "Лука", "Вал", "Мирон"];
+            let count = if std::env::args().any(|a| a == "--eight") {
+                7
+            } else {
+                3
+            };
+            for (j, n) in names[..count].iter().enumerate() {
+                let mut other = Game::new();
+                other.net.name = n.to_string();
+                other.avatar = (6 + j) % 12;
+                if j >= 3 {
+                    let p = level(vec3(
+                        -2.5 + (j as f32 - 3.) * 1.45,
+                        0.,
+                        -6.4 + (j as f32 - 3.) * 2.02,
+                    ));
+                    other.feet = p;
+                    other.eye = p + Vec3::Y * 1.685;
+                    other.yaw = 0.91;
+                }
+                other.net.room = room.clone();
+                other.net.start();
+                crew.push(other)
+            }
+            s.net.name = "Капитан".into();
+            s.net.room = room;
+            s.avatar = 5;
+            s.net.start();
+        }
+        Self {
+            crew,
+            ride_frames: 0,
+            coop_time: Instant::now(),
+            r,
+            s,
+            check,
+            bench,
+            last: Instant::now(),
+            frame: 0,
+            audio,
+            samples: Vec::with_capacity(1500),
+            locked: false,
+            photo: false,
+            drive: std::env::args().any(|a| a == "--drive"),
+        }
+    }
+    fn stats(&mut self) {
+        let buf = &mut self.samples;
+        if buf.len() < 10 {
+            return;
+        }
+        buf.sort_unstable_by(f32::total_cmp);
+        let late = buf.iter().filter(|t| **t > 1000. / 60.).count();
+        let avg = buf.iter().sum::<f32>() / buf.len() as f32;
+        let p95 = buf[buf.len() * 95 / 100];
+        let p99 = buf[buf.len() * 99 / 100];
+        let (w, h) = window::screen_size();
+        log(&format!("{}x{} scale {:0.2} quality {} count {} avg {:0.1} FPS mean {:0.2} ms p95 {:0.2} ms p99 {:0.2} ms",w,h,self.s.scale,self.s.quality,buf.len(),1000./avg,avg,p95,p99));
+        log(&format!(
+            "over_budget {late} max {:0.2} ms",
+            buf.last().unwrap()
+        ));
+        if self.s.auto && !self.check {
+            let max = [0.8, 0.93, 1.08, 1.09, 1.0][self.s.quality];
+            if p95 > 16.89 || avg > 16.49 {
+                self.s.scale = (self.s.scale - 0.05).max(0.61).min(max)
+            } else if p95 < 13.73 && self.s.scale < max {
+                self.s.scale = (self.s.scale + 0.03).min(max)
+            }
+        }
+        buf.clear()
+    }
+    fn capture(&mut self) {
+        if !self.locked {
+            window::show_mouse(false);
+            window::set_cursor_grab(true);
+            self.locked = true
+        }
+    }
+}
+impl EventHandler for App {
+    fn update(&mut self) {}
+    fn draw(&mut self) {
+        let (w, h) = window::screen_size();
+        let (w, h) = (w as i32, h as i32);
+        if w < 32 || h < 32 || (!self.s.focus && !self.check && !self.drive) {
+            std::thread::sleep(Duration::from_millis(80));
+            self.last = Instant::now();
+            return;
+        }
+        let ms = self.last.elapsed().as_secs_f32() * 1000.;
+        let dt = (ms * 0.001).min(0.051);
+        self.last = Instant::now();
+        let frames = if self.bench { 158 } else { 30 };
+        if !self.crew.is_empty() {
+            let s = &mut self.s;
+            s.multiplayer(dt);
+            for o in &mut self.crew {
+                o.multiplayer(dt)
+            }
+            if self.frame % 30 == 0 {
+                if s.net.others.len() == self.crew.len() && !s.riding {
+                    s.net.seat_cmd(true)
+                }
+                if s.riding {
+                    for o in self.crew.iter().take(3) {
+                        if o.net.joined && !o.riding {
+                            o.net.seat_cmd(true)
+                        }
+                    }
+                }
+            }
+            let ready = s.net.seat == 0
+                && s.net.others.len() == self.crew.len()
+                && s.net.others.iter().filter(|p| p.p.seat > 0).count() == 3
+                && self.crew.iter().enumerate().all(|(i, p)| {
+                    p.net.others.len() == self.crew.len() && (i >= 3 || p.net.seat > 0)
+                });
+            if ready {
+                self.ride_frames += 1;
+                if (24..=109).contains(&self.ride_frames)
+                    || (118..=200).contains(&self.ride_frames)
+                    || (211..=272).contains(&self.ride_frames)
+                {
+                    self.samples.push(ms)
+                }
+                s.net.board = self.ride_frames <= 113;
+                if self.ride_frames == 1 {
+                    s.menu_dirty = true;
+                    s.yaw = s.ship.z + 2.218;
+                    s.aim_zoom = 0.67;
+                    s.pitch = -0.219;
+                }
+                if self.ride_frames == 64 {
+                    s.keys.insert(K::W);
+                }
+                if self.ride_frames == 114 {
+                    s.yaw = s.ship.z + 1.99;
+                    s.aim_zoom = 0.605;
+                }
+                if self.ride_frames == 205 {
+                    s.yaw = s.ship.z;
+                    s.pitch = -0.164;
+                    s.chase = false;
+                }
+            }
+            if self.frame % 120 == 0 {
+                log(&format!(
+                    "WSS {} peers {} seat {} ping {} status {}",
+                    self.ride_frames,
+                    s.net.others.len(),
+                    s.net.seat,
+                    s.net.ping,
+                    s.net.status
+                ))
+            }
+            s.tick(dt, &self.r.blocks);
+            if self.coop_time.elapsed().as_secs() > 33 {
+                log("WSS TIMEOUT");
+                window::quit()
+            }
+        } else if self.drive {
+            let s = &mut self.s;
+            match self.frame {
+                0 => {
+                    s.keys.insert(K::W);
+                    s.keys.insert(K::LeftShift);
+                }
+                129 => {
+                    s.keys.clear();
+                    s.board();
+                    assert!(s.riding);
+                }
+                169 => {
+                    s.keys.insert(K::W);
+                }
+                224 => {
+                    s.chase = true;
+                    s.yaw = s.ship.z;
+                    s.pitch = -0.25;
+                }
+                249 => {
+                    s.keys.insert(K::D);
+                }
+                279 => {
+                    s.keys.remove(&K::D);
+                }
+                320 => {
+                    s.keys.clear();
+                    s.keys.insert(K::Space);
+                }
+                398 => {
+                    s.keys.clear();
+                    s.board();
+                    s.keys.insert(K::C);
+                }
+                476 => {
+                    s.keys.clear();
+                    s.keys.insert(K::Space);
+                }
+                566 => {
+                    s.reset();
+                    s.toggle_full();
+                }
+                672 => {
+                    s.toggle_full();
+                    s.pause = true;
+                }
+                _ => {}
+            }
+            if self.frame < 129 {
+                let d = vessel(s).pos() - s.eye;
+                s.yaw = d.x.atan2(-d.z)
+            }
+            if !s.pause {
+                for _ in 0..2 {
+                    s.tick(1. / 120., &self.r.blocks)
+                }
+            }
+            if self.frame > 16 {
+                self.samples.push(ms)
+            }
+            if self.samples.len() >= 180 {
+                self.stats()
+            }
+        } else if self.check {
+            let n = self.frame / frames;
+            self.s.ship = vec4(9., -11., 2.36, 0.);
+            let elapsed = self.s.time;
+            self.s.pose(n);
+            if n == 3 && self.frame % frames > 0 {
+                self.s.time = elapsed;
+            }
+            if self.bench {
+                if n == 17 {
+                    let a = forward(self.s.ship.z);
+                    let p = vec3(9., 0., -11.) + a * (self.frame % frames) as f32 * 0.247;
+                    self.s.ship.x = p.x;
+                    self.s.ship.y = p.z;
+                }
+                let sweep = ((self.frame % frames) as f32 * TAU / (frames - 1) as f32).sin();
+                self.s.yaw += sweep * 0.26;
+                if self.s.chase && self.s.riding {
+                    self.s.eye = self.s.seat()
+                }
+                if self.frame % frames > 12 {
+                    self.samples.push(ms)
+                }
+            }
+            self.s.time += dt;
+        } else if !self.s.pause && self.s.talk < 0 {
+            if self.frame > 12 {
+                self.samples.push(ms)
+            }
+            if self.samples.len() >= 180 {
+                self.stats()
+            }
+            let steps = (dt * 120.).ceil().max(1.) as usize;
+            for _ in 0..steps {
+                self.s.tick(dt / steps as f32, &self.r.blocks)
+            }
+        }
+        if !self.check {
+            self.s.multiplayer(dt);
+            if !self.s.pause {
+                self.s.notice()
+            }
+            let dst = if self.s.pause { 1. } else { 0. };
+            self.s.blend += (dst - self.s.blend) * (1. - (-dt * 19.).exp());
+            if (dst - self.s.blend).abs() < 0.004 {
+                self.s.blend = dst
+            }
+        }
+        if let Some(tx) = &self.audio {
+            let mut a = audio::listener(&self.s);
+            if self.bench || self.drive {
+                a = audio::State::default()
+            }
+            let _ = tx.try_send(a);
+            self.s.fx = 0;
+        }
+        unsafe {
+            if (self.s.pause
+                || self.s.net.board
+                || self.s.nearby >= 0
+                || (1..=2).contains(&self.s.quest))
+                && self.s.menu_dirty
+            {
+                self.s.menu(self.r.menu, w, h)
+            }
+            let hud = self.photo && !self.s.pause;
+            let (stage, nearby, blend) = (self.s.quest, self.s.nearby, self.s.blend);
+            if hud {
+                self.s.quest = 0;
+                self.s.nearby = -1;
+                self.s.blend = 0.;
+            }
+            self.r.paint(&self.s, w, h, self.frame);
+            if hud {
+                self.s.quest = stage;
+                self.s.nearby = nearby;
+                self.s.blend = blend;
+            }
+            if self.photo {
+                self.photo = false;
+                let _ = std::fs::create_dir_all("Кадры");
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis();
+                let path = format!("Кадры/{now}.png");
+                gpu::screenshot(w, h, &path);
+                if self.s.photo_ready() && std::path::Path::new(&path).exists() {
+                    self.s.quest = 2;
+                    self.s.menu_dirty = true;
+                    self.s.save()
+                }
+            }
+            if self.drive && [50, 107, 214, 286, 365, 466, 560, 652, 744].contains(&self.frame) {
+                let _ = std::fs::create_dir_all("checks");
+                gpu::screenshot(w, h, &format!("checks/drive{}.png", self.frame));
+                log(&format!(
+                    "drive {} {}x{} pos {:?} speed {:0.2} riding {} underwater {} GL={}",
+                    self.frame,
+                    w,
+                    h,
+                    self.s.eye,
+                    self.s.ship.w,
+                    self.s.riding,
+                    self.s.under(),
+                    gl::GetError()
+                ));
+                if self.frame == 744 {
+                    assert!(!self.s.riding);
+                    window::quit()
+                }
+            }
+            if !self.crew.is_empty() && [110, 200, 273].contains(&self.ride_frames) {
+                let _ = std::fs::create_dir_all("checks");
+                let name = match self.ride_frames {
+                    110 => "crew",
+                    200 => "ride",
+                    _ => "pilot",
+                };
+                gpu::screenshot(w, h, &format!("checks/{name}.png"));
+                let s = &self.s;
+                let delta = self
+                    .crew
+                    .iter()
+                    .map(|p| p.ship.xy().distance(s.ship.xy()))
+                    .fold(0.0, f32::max);
+                log(&format!(
+                    "WSS {name} peers={} speed={:0.2} delta={:0.2} seats={:?} latency={} GL={}",
+                    s.net.others.len(),
+                    s.ship.w,
+                    delta,
+                    s.net.others.iter().map(|q| q.p.seat).collect::<Vec<_>>(),
+                    s.net.ping,
+                    gl::GetError()
+                ));
+                if self.ride_frames == 273 {
+                    if s.ship.w > 1. && delta < 6. && s.net.ping > 0 {
+                        log("WSS PASS")
+                    }
+                    self.stats();
+                    window::quit()
+                }
+            }
+            if self.check && self.crew.is_empty() && self.frame % frames == frames - 1 {
+                gl::Finish();
+                let n = self.frame / frames;
+                log(&format!("view {n} GL error {}", gl::GetError()));
+                self.stats();
+                let _ = std::fs::create_dir_all("checks");
+                gpu::screenshot(w, h, &format!("checks/view{}.png", n));
+                if n == (if self.bench { 22 } else { 31 }) {
+                    window::quit()
+                }
+            }
+        }
+        self.frame = self.frame.wrapping_add(1);
+        if self.s.pause && self.s.blend > 0.999 && !self.check && !self.drive {
+            std::thread::sleep(Duration::from_millis(5))
+        }
+    }
+    fn char_event(&mut self, c: char, _: KeyMods, _: bool) {
+        if self.s.pause && self.s.net.editing != 0 && !c.is_control() {
+            self.s.net.character(c);
+            self.s.menu_dirty = true;
+        }
+    }
+    fn key_down_event(&mut self, k: K, _: KeyMods, repeat: bool) {
+        if self.check {
+            if k == K::Escape {
+                window::quit()
+            }
+            return;
+        }
+        if self.s.net.editing != 0 {
+            let net = &mut self.s.net;
+            match k {
+                K::Backspace => {
+                    if net.editing == 1 {
+                        net.name.pop();
+                    } else {
+                        net.room.pop();
+                    }
+                }
+                K::Enter | K::Escape => net.finish(k == K::Enter),
+                _ => (),
+            }
+            self.s.menu_dirty = true;
+            return;
+        }
+        if repeat {
+            return;
+        }
+        let s = &mut self.s;
+        match k {
+            K::Escape if s.talk >= 0 => {
+                s.talk = -1;
+                s.menu_dirty = true
+            }
+            _ if s.talk >= 0 => {
+                if k == K::E {
+                    s.interaction()
+                }
+            }
+            K::Escape => {
+                s.set_pause(!s.pause);
+                self.locked = !s.pause;
+                self.samples.clear()
+            }
+            K::F11 => s.toggle_full(),
+            K::F6 => {
+                s.set_pause(true);
+                self.locked = false;
+                s.switch(4);
+                if s.net.name.is_empty() {
+                    s.net.edit(1)
+                }
+            }
+            K::Tab if !s.pause => {
+                s.net.board = true;
+                s.menu_dirty = true;
+            }
+            _ if s.pause => {
+                s.menu_key(k);
+                self.locked = !s.pause;
+            }
+            K::E => s.interaction(),
+            K::F5 => s.visit(),
+            K::V if !s.riding => s.chase = !s.chase,
+            K::V if s.riding => {
+                s.chase = !s.chase;
+                s.yaw = s.ship.z;
+                s.pitch = if s.chase && s.riding { -0.239 } else { -0.131 };
+                s.from = s.eye;
+                s.transit = 1.
+            }
+            K::F1 => s.reset(),
+            K::F2 => {
+                s.reset();
+                s.pose(3);
+                s.feet = s.eye - Vec3::Y * 1.685;
+                s.swim = true;
+                s.grounded = false;
+            }
+            K::F3 => {
+                s.reset();
+                s.pose(2);
+                s.feet = level(s.eye);
+                s.eye = s.feet + Vec3::Y * 1.685;
+            }
+            K::F4 if s.net.joined => {
+                s.net.seat_cmd(true);
+            }
+            K::F4 => {
+                s.reset();
+                s.riding = true;
+                s.chase = true;
+                s.zoom = 1.;
+                s.yaw = s.ship.z;
+                s.eye = s.seat();
+                s.pitch = -0.222;
+            }
+            K::F12 => self.photo = true,
+            _ => {
+                s.keys.insert(k);
+                self.capture()
+            }
+        }
+    }
+    fn key_up_event(&mut self, k: K, _: KeyMods) {
+        if k == K::Tab {
+            self.s.net.board = false;
+            self.s.menu_dirty = true
+        }
+        self.s.keys.remove(&k);
+    }
+    fn raw_mouse_motion(&mut self, dx: f32, dy: f32) {
+        let s = &mut self.s;
+        if s.talk >= 0 || s.pause || !s.focus || self.check || !self.locked {
+            return;
+        }
+        s.yaw += dx * 0.00205 * s.mouse;
+        s.pitch = (s.pitch - dy * 0.00205 * s.mouse).clamp(-1.46, 1.42);
+        if s.chase {
+            s.pitch = s.pitch.clamp(-0.75, 0.11);
+        }
+    }
+    fn mouse_motion_event(&mut self, x: f32, y: f32) {
+        if self.s.pause {
+            self.s.select_at(x, y);
+        }
+    }
+    fn mouse_button_down_event(&mut self, b: MouseButton, x: f32, y: f32) {
+        if self.check {
+            return;
+        }
+        if self.s.pause {
+            if let Some(v) = self.s.select_at(x, y) {
+                self.s.action(if b == MouseButton::Right && v < 100 {
+                    -1
+                } else {
+                    v
+                });
+                self.locked = !self.s.pause
+            }
+        } else {
+            self.capture()
+        }
+    }
+    fn mouse_wheel_event(&mut self, _: f32, y: f32) {
+        if !self.s.pause && self.s.talk < 0 && !self.check && !self.drive {
+            self.s.wheel(y)
+        }
+        if self.s.pause && (self.s.page == 1 || self.s.page == 2) {
+            self.s.action(if y > 0. { 1 } else { -1 })
+        }
+    }
+    fn resize_event(&mut self, _: f32, _: f32) {
+        self.s.menu_dirty = true;
+        self.samples.clear()
+    }
+    fn window_minimized_event(&mut self) {
+        if !self.check {
+            self.s.focus = false;
+            self.s.net.board = false;
+            self.s.menu_dirty = true;
+            self.s.keys.clear();
+            window::show_mouse(true);
+            window::set_cursor_grab(false);
+            self.locked = false;
+            if let Some(tx) = &self.audio {
+                let _ = tx.try_send(audio::State::default());
+            }
+        }
+    }
+    fn window_restored_event(&mut self) {
+        self.s.focus = true;
+        self.last = Instant::now();
+    }
+    fn quit_requested_event(&mut self) {
+        if !self.check && !self.drive {
+            self.s.save();
+            window::set_cursor_grab(false);
+            window::show_mouse(true)
+        }
+    }
+}
+fn main() {
+    let dir = std::env::current_exe().unwrap();
+    std::env::set_current_dir(dir.parent().unwrap()).unwrap();
+    std::fs::write("session.log", "").ok();
+    std::panic::set_hook(Box::new(|i| log(&format!("{i}"))));
+    let bench = std::env::args().any(|v| v == "--bench");
+    let check = bench || std::env::args().any(|v| v == "--check" || v == "--coop");
+    let w = if bench {
+        1920
+    } else if check {
+        1280
+    } else {
+        1440
+    };
+    let cfg = miniquad::conf::Conf {
+        icon: Some(miniquad::conf::Icon {
+            small: *include_bytes!("../native/icon16.rgba"),
+            medium: *include_bytes!("../native/icon32.rgba"),
+            big: *include_bytes!("../native/icon64.rgba"),
+        }),
+        window_title: "Лагуна  III   •   Архипелаг".into(),
+        window_width: w,
+        window_height: w * 9 / 16,
+        high_dpi: true,
+        platform: miniquad::conf::Platform {
+            swap_interval: Some(if check { 0 } else { 1 }),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    miniquad::start(cfg, move || Box::new(App::new(check, bench)))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene() -> &'static World {
+        static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
+        WORLD.get_or_init(|| {
+            if !std::path::Path::new("data").exists() {
+                let p = ["../Laguna3", "../../outputs/Laguna3"]
+                    .into_iter()
+                    .find(|p| std::path::Path::new(p).join("data").exists())
+                    .expect("put Laguna/data next to the source directory");
+                std::env::set_current_dir(p).unwrap();
+            }
+            World::make()
+        })
+    }
+    #[test]
+    fn enter_village() {
+        let field = &scene().blocks;
+        let o = level(vec3(-24., 0., 25.));
+        let mut prev = o.y;
+        for j in 0..=90 {
+            let p = o + Vec3::X * (4.4 - j as f32 * 0.05);
+            let h = field.surface(vec3(p.x, prev, p.z), 0.205, 1.79);
+            assert!(h - prev < 0.312, "blocked at {p:?} {prev} {h}");
+            prev = h
+        }
+        assert!(prev > o.y + 0.47);
+        let wall = field.surface(o + vec3(1.9, 0.5, 1.6), 0.205, 1.79);
+        assert!(wall > o.y + 2.4);
+    }
+    #[test]
+    fn wheel_profile_and_seats() {
+        let field = &scene().blocks;
+        let mut s = Game::new();
+        s.wheel(-1.);
+        s.tick(0.016, field);
+        assert!(s.zoom > 0. && s.zoom < 0.4);
+        for _ in 0..100 {
+            s.tick(0.016, field)
+        }
+        assert!((s.zoom - 0.77).abs() < 0.001);
+        for _ in 0..5 {
+            s.wheel(1.)
+        }
+        for _ in 0..100 {
+            s.tick(0.016, field)
+        }
+        assert_eq!(s.zoom, 0.);
+        s.net.edit(1);
+        for ch in "Моряк 5".chars() {
+            s.net.character(ch)
+        }
+        s.net.finish(true);
+        assert_eq!(s.net.name, "Моряк 5");
+        s.net.edit(2);
+        for ch in "bay-42".chars() {
+            s.net.character(ch)
+        }
+        s.net.finish(true);
+        assert_eq!(s.net.room, "BAY42");
+        for i in 0..4 {
+            for j in 0..i {
+                assert!(net::seat_position(i).distance(net::seat_position(j)) > 0.9)
+            }
+        }
+        s.net.joined = true;
+        s.net.seat = 1;
+        s.riding = true;
+        s.keys.insert(K::W);
+        let ship = s.ship;
+        for _ in 0..50 {
+            s.tick(0.01, field)
+        }
+        assert_eq!(ship, s.ship);
+    }
+    #[test]
+    fn coast_to_reef() {
+        let w = scene();
+        let mut s = Game::new();
+        let dt = 1. / 120.;
+        let path = |s: &mut Game, n| {
+            for _ in 0..n {
+                s.tick(dt, &w.blocks);
+                assert!(s.eye.is_finite())
+            }
+        };
+        s.keys.insert(K::W);
+        for _ in 0..850 {
+            let d = vessel(&s).pos() - s.eye;
+            s.yaw = d.x.atan2(-d.z);
+            if d.length() < 4.7 {
+                break;
+            }
+            path(&mut s, 1);
+        }
+        println!("board eye {:?} ship {:?}", s.eye, s.ship);
+        s.board();
+        assert!(s.riding);
+        path(&mut s, 510);
+        println!("speed {:0.2} ship {:?}", s.ship.w, s.ship);
+        assert!(s.ship.w > 5.);
+        s.keys.clear();
+        s.keys.insert(K::Space);
+        path(&mut s, 290);
+        assert!(s.ship.w.abs() < 0.1);
+        s.board();
+        assert!(!s.riding);
+        s.keys.clear();
+        s.keys.insert(K::C);
+        path(&mut s, 235);
+        println!("dive {:?} floor {}", s.eye, ground(s.eye));
+        assert!(s.under());
+        assert!(s.eye.y > ground(s.eye));
+        s.keys.clear();
+        s.keys.insert(K::Space);
+        path(&mut s, 410);
+        println!("surface {:?}", s.eye);
+        assert!(!s.under());
+        s.reset();
+        s.keys.insert(K::Space);
+        path(&mut s, 35);
+        assert!(s.eye.y - ground(s.eye) > 2.0);
+        s.keys.clear();
+        path(&mut s, 220);
+        s.keys.insert(K::C);
+        path(&mut s, 120);
+        assert!(s.eye.y - ground(s.eye) < 1.28);
+        s.reset();
+        s.pose(3);
+        s.feet = s.eye - Vec3::Y * 1.685;
+        s.swim = true;
+        s.grounded = false;
+        path(&mut s, 200);
+        println!("reef {:?} floor {}", s.eye, ground(s.eye));
+        assert!(s.under());
+    }
+    #[test]
+    fn reef_album() {
+        let mut s = Game::new();
+        s.visit();
+        s.notice();
+        assert_eq!(s.nearby, 0);
+        s.interaction();
+        assert_eq!(s.talk, 0);
+        s.interaction();
+        assert_eq!(s.quest, 1);
+        assert!(!s.photo_ready());
+        s.pose(3);
+        assert!(s.photo_ready());
+        s.quest = 2;
+        s.visit();
+        s.notice();
+        s.interaction();
+        s.interaction();
+        assert_eq!((s.quest, s.avatar), (3, 4));
+        assert!(s.chase);
+        for j in 1..3 {
+            s.feet = village::place(j) + Vec3::X;
+            s.notice();
+            s.interaction();
+            assert_eq!(s.talk, j as i32);
+            s.interaction();
+            assert_eq!(s.hour, if j == 1 { 17.68 } else { 12. })
+        }
+    }
+    #[test]
+    fn silence_footsteps() {
+        let mut s = Game::new();
+        s.fx = 1;
+        assert_eq!(audio::listener(&s).step, 1);
+        s.pose(3);
+        s.fx = 1;
+        assert_eq!(audio::listener(&s).step, 0);
+        s.feet = s.eye - Vec3::Y * 1.685;
+        s.keys.insert(K::W);
+        s.fx = 0;
+        for _ in 0..360 {
+            s.tick(1. / 120., &scene().blocks);
+            assert!(s.under());
+            assert_eq!(audio::listener(&s).step, 0);
+        }
+        assert_eq!(s.count, 0)
+    }
+    #[test]
+    fn adjustable_jump() {
+        let mut heights = vec![];
+        for m in [1., 2., 3.] {
+            let mut s = Game::new();
+            s.jump = m;
+            let h = s.feet.y;
+            s.keys.insert(K::Space);
+            let mut max: f32 = 0.;
+            for _ in 0..240 {
+                s.tick(1. / 120., &scene().blocks);
+                s.keys.clear();
+                max = max.max(s.feet.y - h)
+            }
+            assert!(s.grounded);
+            heights.push(max);
+        }
+        println!("Jump heights {heights:?}");
+        assert!(heights[2] > 2.8 * heights[0])
+    }
+    #[test]
+    fn travel_islands_and_village() {
+        let w = scene();
+        for (x, z, r, _) in grove::ISLES {
+            let trees = w
+                .groups
+                .iter()
+                .filter(|g| g.kind == 1)
+                .flat_map(|g| &g.items)
+                .filter(|i| i.pos().xz().distance(vec2(x, z)) < r)
+                .count();
+            println!("Island {x}, {z} trees {trees}");
+            assert!(trees > 100)
+        }
+        let mut s = Game::new();
+        s.visit();
+        s.keys.insert(K::W);
+        for _ in 0..200 {
+            s.tick(1. / 120., &w.blocks)
+        }
+        assert!(s.feet.x > -17.6 && s.feet.x < -17.3);
+        for j in [1, 2] {
+            s.visit();
+            s.yaw = if j == 1 { 0. } else { PI };
+            s.keys.insert(K::W);
+            for _ in 0..360 {
+                s.tick(1. / 120., &w.blocks)
+            }
+            s.notice();
+            assert_eq!(s.nearby, j)
+        }
+    }
+    #[test]
+    fn rocks_palm_boat() {
+        let field = &scene().blocks;
+        let mut s = Game::new();
+        let p = level(vec3(-3.8, 0., 0.3));
+        let (tree, i) = scene()
+            .groups
+            .iter()
+            .filter(|g| g.kind == 1)
+            .flat_map(|g| g.items.iter().map(move |i| (g, i)))
+            .find(|(_, i)| i.pos().distance_squared(p) < 0.001)
+            .unwrap();
+        let point = |k: usize| i.tr.transform_point3(Vec3::from_slice(&tree.lod[0].v[k]));
+        let c = (point(4 * 17) + point(4 * 17 + 8)) * 0.5;
+        let v = vec3(c.x, p.y, c.z);
+        println!(
+            "Palm foot {p:?} collision {}. Trunk {c:?} collision {}",
+            field.surface(p, 0.205, 1.79),
+            field.surface(v, 0.205, 1.79)
+        );
+        assert!(field.surface(p, 0.205, 1.79) > p.y + 0.31);
+        assert!(field.surface(v, 0.205, 1.79) >= c.y);
+        let mut walker = Game::new();
+        walker.feet = level(p + Vec3::X * 1.5);
+        walker.yaw = -PI * 0.5;
+        walker.keys.insert(K::W);
+        for _ in 0..140 {
+            walker.tick(1. / 120., field);
+        }
+        println!("Palm blocking at {:?}", walker.feet);
+        assert!(walker.feet.x > p.x + 0.19);
+        let mut obj = Ins::at(s.feet);
+        obj.tr = Mat4::from_scale_rotation_translation(
+            Vec3::splat(0.58),
+            Quat::from_rotation_y(0.28),
+            s.feet,
+        );
+        let geom = Mesh::import("boulder_01", 6, 0);
+        let peak = geom.v.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+        let q = obj.tr.transform_point3(Vec3::from_slice(peak));
+        let rocks = collision::Field::new(&[Group {
+            items: vec![obj],
+            lod: vec![geom],
+            kind: 2,
+            size: 1.,
+            cutoff: 10.,
+        }]);
+        let h = rocks.surface(q, 0.01, 1.7);
+        println!("Rock top {q:?}, collision height {h}");
+        assert!((h - q.y).abs() < 0.07);
+        s.riding = true;
+        s.chase = true;
+        s.yaw = s.ship.z;
+        s.eye = s.seat();
+        s.keys.insert(K::W);
+        for _ in 0..480 {
+            s.tick(1. / 120., field);
+            assert!(s.eye.y > 0.)
+        }
+        println!("F4 boat {:?}", s.ship);
+        assert!(s.ship.w > 12.);
+        assert!(field.hull_hits(vec3(-1., 0., 1.), Vec3::Z, Vec3::splat(500.)));
+    }
+    #[test]
+    fn twelve_avatars_and_profiles() {
+        let mut s = Game::new();
+        s.switch(1);
+        s.action(1);
+        s.action(1);
+        assert_eq!(s.quality, 4);
+        s.selected = 2;
+        for _ in 0..10 {
+            s.action(1)
+        }
+        assert_eq!(s.scale, 1.5);
+        assert!(!s.auto);
+        s.switch(3);
+        s.selected = 11;
+        s.avatar = 0;
+        s.action(1);
+        assert_eq!(s.avatar, 0);
+        s.quest = 3;
+        for i in 0..12 {
+            s.selected = (7 + i) % 12;
+            s.action(1);
+            let g = body(&s, true);
+            assert_eq!(s.avatar, i);
+            assert!(g.v.iter().flatten().all(|x| x.is_finite()));
+            assert!(g.i.len() > 3500)
+        }
+    }
+}

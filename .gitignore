@@ -1,0 +1,16 @@
+/target/
+/out/
+/checks/
+/data/
+*.log
+laguna.ini
+player.txt
+Кадры/
+node_modules/
+.wrangler/
+.vercel/
+.env*
+.dev.vars*
+*.pem
+*.key
+

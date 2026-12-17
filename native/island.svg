@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<defs>
+ <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#39ede1"/><stop offset=".52" stop-color="#038db2"/><stop offset="1" stop-color="#064169"/></linearGradient>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#ff6370"/><stop offset=".58" stop-color="#ffbf64"/><stop offset="1" stop-color="#ffe588"/></linearGradient>
+ <clipPath id="rim"><circle cx="128" cy="128" r="115"/></clipPath>
+</defs>
+<circle cx="128" cy="128" r="126" fill="#092b45"/>
+<g clip-path="url(#rim)">
+<path fill="url(#sky)" d="M0 0H256V166H0z"/>
+<circle fill="#fffee1" cx="166" cy="105" r="43"/>
+<path fill="#ff966a" d="M125 110h104l-4 5h-98zm-6 12h105l-4 7h-94z"/>
+<path fill="#0a3042" d="M0 134q34-11 65-4 13-26 13-61-17 9-22 36-8-16 3-32-16 5-29 25 5-35 39-35-16-15-38-9 22-23 46 1-3-21 17-38-4 15-6 35 19-22 54-7-29 2-46 16 28-2 36 29-15-14-35-16 11 12 7 32-9-21-17-29-2 34-4 55 22 2 43 14H0z"/>
+<path fill="url(#sea)" d="M0 142Q73 159 130 143T256 144V256H0Z"/>
+<path fill="#e7ffec" d="M0 131c48-3 62 21 121 9s92-17 135-3v14c-56-26-107 8-157 8s-63-16-99-9zm31 37c40-3 52 28 126-1 25-10 47-9 73-1-60-3-83 36-136 26-21-4-36-19-63-24z"/>
+<path fill="#60f8dc" d="M69 203q42 13 83-6 29-14 62-11-38 8-62 27-45 24-83-10z"/>
+</g>
+<circle fill="none" cx="128" cy="128" r="115" stroke="#a4fff4" stroke-width="4"/>
+</svg>
