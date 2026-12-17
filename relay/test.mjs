@@ -11,7 +11,7 @@ function create(i,mode="",where=room){
  c.send=m=>{if(c.ws.readyState===1)c.ws.send(JSON.stringify(m))}
  c.ws.onopen=()=>{
    c.send({t:"join",name:"Моряк "+(i===16?0:i),owner:i===16,v:mode==="old"?3:mode==="iv"?4:5,auto:mode==="auto",room:where})
-   c.loop=setInterval(()=>c.send({t:"move",n:Date.now()%1e10,body:[-8.3,2,20,1.57,0,.2,0,0,0],a:i%12,em:c.em||0,et:.7,ping:45,boat:c.motion||[c.x??9,-11,2.36,0]}),88)
+   c.loop=setInterval(()=>c.send({t:"move",n:Date.now()%1e10,deck:c.deck,body:[-8.3,2,20,1.57,0,.2,0,0,0],a:i%12,em:c.em||0,et:.7,ping:45,boat:c.motion||[c.x??9,-11,2.36,0]}),88)
  }
  c.ws.onmessage=e=>{
     let m=JSON.parse(e.data)
@@ -46,6 +46,16 @@ try{
  }
  group[4].send({t:"seat",on:true})
  await wait(()=>group[4].events.some(m=>m.t==="busy")&&group[0].me.seat===0)
+ const standing=clients.filter(c=>c.me && c.me.seat<0 && c.ws.readyState===1)
+ assert.equal(standing.length,11)
+ for (const c of standing) {c.x=4;c.deck=[0,0,.91,-2,1]}
+ await wait(()=>group[0].world.players.filter(p=>p.deck && p.seat===-1).length===11)
+ assert.equal(group[0].world.boat[0],9)
+ standing[0].deck=[5,1,90,44,1]
+ await wait(()=>group[0].world.players.filter(p=>p.deck).length===10)
+ for(const c of standing)c.deck=undefined
+ await wait(()=>group[0].world.players.every(p=>!p.deck))
+ console.log("4 seated + 11 standing on one boat, no steering from deck, invalid pose rejected, disembark OK")
  group[0].x=12;group[1].x=7
  await wait(()=>q1.world.boat[0]===12)
  group[5].em=2

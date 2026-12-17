@@ -40,6 +40,7 @@ impl Rounded for Vec3 {
     }
 }
 fn windshield(side: f32, u: f32, v: f32) -> Vec3 {
+    let u = 0.398 + 0.602 * u;
     vec3(
         side * u * (1.14 - v * 0.102),
         0.83 + v * 0.57,
@@ -58,12 +59,16 @@ pub fn glass() -> Mesh {
     }
     g
 }
+pub fn beam(t: f32) -> f32 {
+    (0.86 + 0.14 * (t * 3.7).sin()) * (1. - t.powf(4.23)).max(0.).powf(0.615) * 1.32 + 0.008
+}
+pub fn sheer(t: f32) -> f32 {
+    0.708 + 0.325 * t.powi(4)
+}
 pub fn hull(large: bool) -> Mesh {
     let mut g = Mesh::default();
-    let width = |t: f32| {
-        (0.86 + 0.14 * (t * 3.7).sin()) * (1. - t.powf(4.23)).max(0.).powf(0.615) * 1.32 + 0.008
-    };
-    let deck = |t: f32| 0.708 + 0.325 * t.powi(4);
+    let width = beam;
+    let deck = sheer;
     let point =
         |t: f32, x: f32, y: f32| vec3(x * width(t), deck(t) + y, 3.4 - t * 7.24 - y * (0.44 * t));
     let layers = [
@@ -98,6 +103,13 @@ pub fn hull(large: bool) -> Mesh {
                 c,
                 |t, b| point(t, side * (x0 + (x1 - x0) * b), y0 + (y1 - y0) * b),
             );
+            // The terminal station is narrow but non-zero. Bridge both skins exactly,
+            // using the same layer boundaries (including the chrome stripe) in both LODs.
+            if side > 0. && k <= 10 {
+                g.surface(2, 2, if c == CHROME { 16 } else { 15 }, c, |u, b| {
+                    point(1., (2. * u - 1.) * (x0 + (x1 - x0) * b), y0 + (y1 - y0) * b)
+                });
+            }
             if k < 10 {
                 g.surface(1, 1, 15, c, |t, b| {
                     point(0., t * side * (x0 + (x1 - x0) * b), y0 + (y1 - y0) * b)
@@ -137,13 +149,32 @@ pub fn hull(large: bool) -> Mesh {
                     let line = |a: f32| point(a, side * (0.998 + (k + 0.149) * 0.201), k);
                     g.twig(
                         line(t),
-                        line(t + 0.01924),
+                        line(((j + 1) as f32) / 52.),
                         0.009,
                         0.009,
                         if k > -0.23 { IVORY } else { CHROME },
                         16,
                         7,
                     )
+                }
+            }
+            if side > 0. {
+                // Continue each stripe over the stem face, not just to each edge.
+                for k in [-0.21, -0.244] {
+                    let c = if k > -0.23 { IVORY } else { CHROME };
+                    let tip = point(1., 0., k);
+                    g.twig(
+                        tip - Vec3::X * 0.008,
+                        tip + Vec3::X * 0.008,
+                        0.009,
+                        0.009,
+                        c,
+                        16,
+                        10,
+                    );
+                    for side in [-1., 1.] {
+                        g.oval(tip + Vec3::X * 0.008 * side, Vec3::splat(0.009), c, 16, 10)
+                    }
                 }
             }
             let p = point(0.883, side * 0.941, 0.047);
@@ -196,23 +227,23 @@ pub fn hull(large: bool) -> Mesh {
                 )
             }
             for i in 0..2 {
-                let o = vec3(x, 0.51, 0.383 + i as f32 * 1.37);
-                g.pad(o, vec3(0.456, 0.141, 0.435), IVORY, 18);
-                g.pad(o + Vec3::Y * 0.119, vec3(0.388, 0.037, 0.375), LEATHER, 18);
+                let o = vec3(side * 0.73, 0.51, 0.383 + i as f32 * 1.37);
+                g.pad(o, vec3(0.336, 0.141, 0.435), IVORY, 18);
+                g.pad(o + Vec3::Y * 0.119, vec3(0.302, 0.037, 0.375), LEATHER, 18);
                 g.pad(
                     o + vec3(0., 0.333, 0.405),
-                    vec3(0.482, 0.426, 0.117),
+                    vec3(0.349, 0.426, 0.117),
                     IVORY,
                     18,
                 );
                 g.pad(
                     o + vec3(0., 0.38, 0.314),
-                    vec3(0.395, 0.306, 0.044),
+                    vec3(0.305, 0.306, 0.044),
                     LEATHER,
                     18,
                 );
                 for k in [-1., 1.] {
-                    let b = o + vec3(k * 0.311, 0.097, 0.525);
+                    let b = o + vec3(k * 0.274, 0.097, 0.525);
                     g.twig(b, b + Vec3::Y * 0.458, 0.012, 0.012, TEAK, 17, 7);
                     let a = b + Vec3::Y * 0.254;
                     g.oval(a, Vec3::splat(0.031), CHROME, 16, 8)
@@ -221,12 +252,13 @@ pub fn hull(large: bool) -> Mesh {
                 g.pad(b, vec3(0.294, 0.146, 0.133), LEATHER, 18);
                 g.pad(b, vec3(0.285, 0.012, 0.136), IVORY, 18);
                 for k in -3..4 {
-                    let a = o + vec3(k as f32 * 0.095, 0.148, 0.271);
+                    let a = o + vec3(k as f32 * 0.081, 0.148, 0.271);
                     g.twig(a, a + Vec3::Y * 0.451, 0.005, 0.005, IVORY, 18, 5)
                 }
             }
-            g.pad(vec3(x, 0.666, -0.697), vec3(0.559, 0.345, 0.334), IVORY, 15);
-            g.pad(vec3(x, 0.858, -0.388), vec3(0.445, 0.175, 0.051), BLUE, 15);
+            let x = side * 0.752;
+            g.pad(vec3(x, 0.666, -0.697), vec3(0.38, 0.345, 0.334), IVORY, 15);
+            g.pad(vec3(x, 0.858, -0.388), vec3(0.338, 0.175, 0.051), BLUE, 15);
             let rail = |u, v| windshield(side, u, v);
             for j in 0..14 {
                 for h in [0., 1.] {
@@ -241,7 +273,7 @@ pub fn hull(large: bool) -> Mesh {
                     )
                 }
             }
-            for t in [0., 0.41, 1.] {
+            for t in [0., 1.] {
                 g.twig(rail(t, 0.), rail(t, 1.), 0.022, 0.022, CHROME, 16, 8)
             }
             g.twig(
@@ -253,12 +285,6 @@ pub fn hull(large: bool) -> Mesh {
                 16,
                 9,
             );
-            g.surface(20, 10, 15, IVORY, |u, v| {
-                point(0.603 + u * 0.397, v * side * 0.97, 0.01)
-            });
-            g.surface(21, 4, 17, TEAK, |u, v| {
-                point(0.65 + u * 0.33, v * side * 0.721, 0.02)
-            });
         } else {
             for t in [0.24, 0.52, 0.76] {
                 g.pad(
@@ -280,34 +306,62 @@ pub fn hull(large: bool) -> Mesh {
         }
     }
     if large {
-        // Coaming and aft bulkhead close the gaps around the cockpit.
-        g.pad(
-            vec3(0., 0.411, -1.064),
-            vec3(0.912, 0.263, 0.074),
-            IVORY,
-            15,
-        );
-        g.pad(
-            vec3(0., 0.372, 3.256),
-            vec3(0.924, 0.228, 0.073),
-            LEATHER,
-            15,
-        );
-        for i in -3..=3 {
-            let x = i as f32 * 0.162;
-            g.twig(
-                vec3(x, 0.712, -1.369),
-                vec3(x, 0.756, -2.191),
-                0.004,
-                0.004,
-                vec3(0.202, 0.12, 0.079),
+        // A single foredeck crosses the centerline. The matching strip below seals
+        // the leading rim even at grazing angles from underwater.
+        g.surface(36, 12, 15, IVORY, |u, v| {
+            point(0.603 + u * 0.397, (2. * v - 1.) * 0.96, 0.012)
+        });
+        g.surface(30, 8, 17, TEAK, |u, v| {
+            point(0.639 + u * 0.33, (2. * v - 1.) * 0.722, 0.023)
+        });
+        g.surface(4, 2, 15, IVORY, |u, v| {
+            point(0.603, (2. * u - 1.) * 0.84, 0.012 - 0.492 * v)
+        });
+        g.surface(4, 2, 15, IVORY, |u, v| {
+            point(1., (2. * u - 1.) * 0.96, 0.012 - 0.046 * v)
+        });
+        let nose = point(1., 0., 0.017);
+        g.oval(nose, vec3(0.039, 0.031, 0.068), CHROME, 16, 12);
+        // Walk-through windshield and uninterrupted companionway. Top faces
+        // use the same station table as the foot collision.
+        for &(start, end, height, width) in deck::PLANKS.iter() {
+            let center = vec3(0., height - 0.062, (start + end) * 0.5);
+            g.pad(
+                center,
+                vec3(width, 0.062, (end - start) * 0.5 + 0.014),
+                TEAK,
                 17,
-                6,
-            )
+            );
+            if start != -0.34 {
+                g.twig(
+                    vec3(-width * 0.91, height - 0.007, end - 0.022),
+                    vec3(width * 0.91, height - 0.007, end - 0.022),
+                    0.011,
+                    0.011,
+                    IVORY,
+                    18,
+                    6,
+                );
+            }
         }
-        let o = vec3(-0.49, 0.944, -0.057);
+        for j in -3..=3 {
+            let side = j as f32 * 0.147;
+            for i in 0..12 {
+                let line = |i: i32| point(0.641 + i as f32 * 0.0269, side, 0.024);
+                g.twig(
+                    line(i),
+                    line(i + 1),
+                    0.0036,
+                    0.0036,
+                    vec3(0.23, 0.127, 0.075),
+                    17,
+                    5,
+                );
+            }
+        }
+        let o = vec3(-0.709, 0.944, -0.057);
         let up = vec3(0., 0.18, -0.076);
-        g.twig(o, vec3(-0.49, 0.821, -0.435), 0.066, 0.093, CHROME, 16, 12);
+        g.twig(o, vec3(-0.709, 0.821, -0.435), 0.066, 0.093, CHROME, 16, 12);
         g.ring(o, Vec3::X * 0.195, up, 0.024, BLUE, 18);
         for a in [0., PI, PI * 1.5] {
             g.twig(
@@ -322,7 +376,7 @@ pub fn hull(large: bool) -> Mesh {
         }
         g.oval(o, vec3(0.054, 0.054, 0.044), CHROME, 16, 14);
         for i in 0..4 {
-            let p = vec3(-0.84 + i as f32 * 0.171, 0.893, -0.321);
+            let p = vec3(-0.984 + i as f32 * 0.154, 0.893, -0.321);
             g.oval(p, vec3(0.072, 0.072, 0.021), CHROME, 16, 18);
             g.oval(p + Vec3::Z * 0.009, vec3(0.061, 0.061, 0.019), BLUE, 15, 18);
             for tick in 0..31 {
@@ -349,10 +403,15 @@ pub fn hull(large: bool) -> Mesh {
                 16,
             );
         }
-        g.pad(vec3(0.52, 0.87, -0.32), vec3(0.255, 0.103, 0.025), BLUE, 15);
+        g.pad(
+            vec3(0.733, 0.87, -0.32),
+            vec3(0.255, 0.103, 0.025),
+            BLUE,
+            15,
+        );
         g.grid(1, 1, 31, |u, v| {
             (
-                vec3(0.52 + (u - 0.5) * 0.472, 0.87 + (v - 0.5) * 0.175, -0.292),
+                vec3(0.733 + (u - 0.5) * 0.472, 0.87 + (v - 0.5) * 0.175, -0.292),
                 Vec3::Z,
                 Vec3::ONE,
             )
@@ -812,7 +871,7 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
         } else if ride {
             vessel(s)
                 .tr
-                .transform_point3(vec3(-0.49 + 0.16 * side, 1.052, -0.076))
+                .transform_point3(vec3(-0.709 + 0.16 * side, 1.052, -0.076))
         } else if swim {
             shoulder + f * (0.514 + 0.153 * swing) + right * side * (0.1 - 0.11 * swing)
                 - up * (0.18 + 0.117 * (s.step * 1.1).cos())

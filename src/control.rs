@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashSet;
 pub struct Game {
+    pub deck: Option<deck::Deck>,
     pub helm: harbor::Helm,
     pub net: net::Session,
     pub play: play::Play,
@@ -79,6 +80,7 @@ impl Game {
         let feet = level(vec3(-1.83, 0., 2.));
         Self {
             net: Default::default(),
+            deck: None,
             helm: Default::default(),
             play: play::Play::new(),
             cine: true,
@@ -172,6 +174,7 @@ impl Game {
             10 => (-2., 1.92, 2., 0.36, -0.051, 16.),
             _ => (-1.83, 1.926, 2., 0.295, -0.062, 16.),
         };
+        self.deck = None;
         self.eye = vec3(x, y, z);
         self.yaw = yaw;
         self.pitch = pitch;
@@ -302,14 +305,16 @@ impl Game {
     }
     pub fn board(&mut self) {
         if !self.riding {
-            let near = (0..3)
-                .min_by(|&i, &j| {
-                    self.vessel_at(i)
-                        .pos()
-                        .distance(self.eye)
-                        .total_cmp(&self.vessel_at(j).pos().distance(self.eye))
-                })
-                .unwrap();
+            let near = self.deck.map(|d| d.slot).unwrap_or_else(|| {
+                (0..3)
+                    .min_by(|&i, &j| {
+                        self.vessel_at(i)
+                            .pos()
+                            .distance(self.eye)
+                            .total_cmp(&self.vessel_at(j).pos().distance(self.eye))
+                    })
+                    .unwrap()
+            });
             if self.vessel_at(near).pos().distance(self.eye) < 6.48 {
                 self.helm.fly = false;
                 if self.net.joined {
@@ -354,6 +359,7 @@ impl Game {
             self.duck = 0.;
             self.swim = false;
         }
+        self.deck = None;
         self.riding = !self.riding;
     }
     pub fn tick(&mut self, dt: f32, blocks: &collision::Field) {
@@ -452,6 +458,7 @@ impl Game {
                 target = good + Vec3::Y * (0.233 * (target - good).length())
             }
         } else if self.helm.fly && self.is_owner() {
+            self.deck = None;
             self.swim = false;
             self.grounded = false;
             self.duck = 0.;
@@ -469,6 +476,8 @@ impl Game {
                 .max(blocks.surface(self.feet, 0.21, 1.78))
                 .max(0.15);
             target = self.feet + Vec3::Y * 1.685;
+        } else if self.deck.is_some() {
+            target = self.deck_step(dt);
         } else {
             let g = blocks.surface(self.feet, 0.205, 1.79 - self.duck * 0.55);
             let was_swimming = self.swim;
@@ -537,6 +546,9 @@ impl Game {
             let mut p = self.feet + self.vel * dt;
             p.x = p.x.clamp(-790., 790.);
             p.z = p.z.clamp(-790., 790.);
+            if self.try_land(p) {
+                return;
+            }
             for (ins, rad, half) in [
                 (self.vessel_at(0), 1.27, 2.28),
                 (self.vessel_at(1), 1.27, 2.28),
@@ -544,7 +556,10 @@ impl Game {
                 (skiff(self), 0.88, 1.37),
             ] {
                 let o = ins.pos();
-                if p.y < o.y - 2.12 || p.y > o.y + 0.65 {
+                if p.y < o.y - 2.12
+                    || p.y > o.y + 0.65
+                    || (rad > 1. && p.y > o.y + 0.05 && !self.swim)
+                {
                     continue;
                 }
                 let f = ins.tr.z_axis.truncate().normalize();
@@ -592,18 +607,8 @@ impl Game {
                 && (self.grounded && !self.swim && !und)
             {
                 let pos = p + side * 0.105 * self.step.cos().signum();
-                self.fx = if p.y > ground(p) + 0.025 {
-                    4
-                } else if p.y < 0.04 {
-                    5
-                } else if p.y < 0.51 {
-                    2
-                } else if p.y > 1.63 {
-                    3
-                } else {
-                    1
-                };
-                if !self.swim && p.y > -0.17 && p.y < 1.63 && self.fx != 4 {
+                self.fx = blocks.footstep(p, sea);
+                if matches!(self.fx, audio::SAND | audio::DAMP) {
                     self.tracks[self.count % 24] = vec4(pos.x, pos.z, self.yaw, 1.);
                     self.count += 1
                 }

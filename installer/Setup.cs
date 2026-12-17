@@ -7,10 +7,10 @@ using System.Diagnostics;
 using System.Windows.Forms;
 [assembly:AssemblyTitle("Лагуна V · Установка")]
 [assembly:AssemblyProduct("Лагуна")]
-[assembly:AssemblyVersion("0.5.0.0")]
+[assembly:AssemblyVersion("0.5.1.0")]
 
 internal static class Setup {
-    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Laguna","0.5.0");
+    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Laguna","0.5.1");
     static readonly string Exe=Path.Combine(Root,"Laguna.exe");
     static readonly string Ico=Path.Combine(Root,"LagunaOcean.ico");
     static readonly string Link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"Лагуна V.lnk");
@@ -20,8 +20,8 @@ internal static class Setup {
         using(var stream=app.GetManifestResourceStream("payload"))
         using(var zip=new ZipArchive(stream,ZipArchiveMode.Read)){
             foreach(var file in zip.Entries) {
-                if(!file.FullName.StartsWith("Laguna5/",StringComparison.Ordinal)) throw new InvalidDataException();
-                var path=Path.GetFullPath(Path.Combine(Root,file.FullName.Substring(8)));
+                if(!file.FullName.StartsWith("Laguna51/",StringComparison.Ordinal)) throw new InvalidDataException();
+                var path=Path.GetFullPath(Path.Combine(Root,file.FullName.Substring("Laguna51/".Length)));
                 if(!path.StartsWith(Root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException();
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
                 using(var input=file.Open())
@@ -30,13 +30,20 @@ internal static class Setup {
         }
         using(var stream=app.GetManifestResourceStream("icon"))
         using(var output=File.Create(Ico))stream.CopyTo(output);
+        var previous=Path.Combine(Path.GetDirectoryName(Root),"0.5.0");
+        foreach (var file in new[]{"player.txt","laguna.ini"}) {
+            var source=Path.Combine(previous,file);
+            var dest=Path.Combine(Root,file);
+            if(!File.Exists(dest) && File.Exists(source)) File.Copy(source,dest,false);
+        }
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic shortcut=shell.CreateShortcut(Link);
-        if(File.Exists(Link)&&!String.Equals((string)shortcut.TargetPath,Exe,StringComparison.OrdinalIgnoreCase))throw new IOException("Уже есть другой ярлык «Лагуна V».");
+        if(File.Exists(Link)&&!String.Equals((string)shortcut.TargetPath,Exe,StringComparison.OrdinalIgnoreCase)
+            &&!String.Equals((string)shortcut.TargetPath,Path.Combine(previous,"Laguna.exe"),StringComparison.OrdinalIgnoreCase))throw new IOException("Уже есть другой ярлык «Лагуна V».");
         shortcut.TargetPath=Exe;
         shortcut.WorkingDirectory=Root;
         shortcut.IconLocation=Ico+",0";
-        shortcut.Description="Лагуна V · Пристань и гонки";
+        shortcut.Description="Лагуна V · 0.5.1 · Свободная палуба";
         shortcut.Save();
     }
     [STAThread]
@@ -46,7 +53,7 @@ internal static class Setup {
         try{
             if(quiet){Install();return 0;}
             using(var f=new Form()){
-                f.Text="Лагуна V";
+                f.Text="Лагуна V · 0.5.1";
                 f.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 f.ClientSize=new Size(552,297);
                 f.FormBorderStyle=FormBorderStyle.FixedDialog;

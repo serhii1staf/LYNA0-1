@@ -7,6 +7,7 @@ use std::{
     io::Write,
     time::{Duration, Instant},
 };
+mod deck;
 mod harbor;
 mod heroes;
 mod mesh;
@@ -117,7 +118,16 @@ impl App {
                 let mut other = Game::new();
                 other.net.name = n.to_string();
                 other.avatar = (6 + j) % 12;
-                if j >= 3 {
+                if (3..7).contains(&j) && count == 14 {
+                    let (x, z) =
+                        [(-0.54, -1.67), (0.51, -1.84), (-0.55, 3.014), (0.55, 3.014)][j - 3];
+                    other.avatar = [6, 7, 9, 8][j - 3];
+                    other.yaw = other.ship.z + if j < 5 { PI } else { 0. };
+                    other.stand_here(0, vec3(x, 0., z));
+                    if j == 3 {
+                        other.play.em = 1;
+                    }
+                } else if j >= 3 {
                     let p = level(vec3(
                         -2.5 + ((j - 3) % 5) as f32 * 0.38 - ((j - 3) / 5) as f32 * 1.63,
                         0.,
@@ -228,7 +238,9 @@ impl EventHandler for App {
                     }
                 }
             }
-            let ready = s.net.seat == 0
+            let ready = (self.crew.len() != 14
+                || s.net.others.iter().filter(|q| q.p.deck.is_some()).count() == 4)
+                && s.net.seat == 0
                 && s.net.others.len() == self.crew.len()
                 && s.net.others.iter().filter(|p| p.p.seat > 0).count() == 3
                 && self.crew.iter().enumerate().all(|(i, p)| {
@@ -480,6 +492,10 @@ impl EventHandler for App {
                 };
                 gpu::screenshot(w, h, &format!("checks/{name}.png"));
                 let s = &self.s;
+                log(&format!(
+                    "On deck {}",
+                    s.net.others.iter().filter(|q| q.local.is_some()).count()
+                ));
                 let delta = self
                     .crew
                     .iter()
@@ -509,7 +525,7 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench { 22 } else { 42 }) {
+                if n == (if self.bench { 22 } else { 46 }) {
                     window::quit()
                 }
             }
@@ -614,6 +630,13 @@ impl EventHandler for App {
                     }
                 }
             }
+            K::X if s.pause && s.page == 6 && s.selected < 3 => {
+                let slot = s.selected;
+                s.set_pause(false);
+                self.locked = true;
+                s.open_deck(slot)
+            }
+            K::X if !s.pause => s.climb(),
             K::F9 => {
                 s.helm.fps = !s.helm.fps;
                 s.menu_dirty = true
@@ -814,7 +837,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  V   •   Архипелаг".into(),
+        window_title: "Лагуна  V   •   0.5.1   •   Архипелаг".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -833,7 +856,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna5", "../../outputs/Laguna5"]
+                let p = ["../Laguna51", "../../outputs/Laguna51"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -841,6 +864,183 @@ mod tests {
             }
             World::make()
         })
+    }
+    #[test]
+    fn walk_stern_to_bow_and_turn() {
+        let blocks = &scene().blocks;
+        for i in 0..3 {
+            let mut g = Game::new();
+            g.embark(i);
+            g.climb();
+            assert!(!g.riding && g.deck.unwrap().slot == i);
+            g.open_deck(i);
+            assert!(g.deck.unwrap().local.z > 2.8);
+            g.keys.insert(K::W);
+            let mut sound = 0;
+            for _ in 0..412 {
+                g.fx = 0;
+                g.tick(1. / 120., blocks);
+                if g.fx == audio::WOOD {
+                    sound += 1
+                }
+                assert!(g.grounded && !g.swim && g.deck.is_some())
+            }
+            assert!(sound >= 6);
+            assert!(g.deck.unwrap().local.z < -3.36);
+            g.keys.clear();
+            g.ship = vec4(49., -12., 1.1, 14.);
+            let mut slip = 0f32;
+            for _ in 0..360 {
+                g.ship.x += 0.068;
+                g.ship.z += 0.009;
+                g.tick(1. / 120., blocks);
+                let local = g.deck.unwrap().local;
+                slip = slip.max(
+                    g.vessel_at(i)
+                        .tr
+                        .inverse()
+                        .transform_point3(g.feet)
+                        .distance(local),
+                );
+            }
+            println!("slot {i}, stern to bow, wood steps {sound}, max drift {slip:0.6}");
+            assert!(slip < 0.0002);
+            g.keys.insert(K::S);
+            for _ in 0..417 {
+                g.tick(1. / 120., blocks)
+            }
+            assert!(g.deck.unwrap().local.z > 3.18);
+            g.keys.clear();
+            g.keys.extend([K::D, K::Space, K::LeftShift]);
+            for _ in 0..145 {
+                g.tick(1. / 120., blocks)
+            }
+            assert!(g.deck.is_none() && !g.riding, "overboard");
+        }
+    }
+    #[test]
+    fn jump_from_pier_and_back_to_seat() {
+        let blocks = &scene().blocks;
+        for slot in [1, 2, 0] {
+            let mut g = Game::new();
+            let v = g.vessel_at(slot);
+            let end = v.tr.transform_point3(vec3(0., 0.7, 2.99));
+            g.relocate(vec3(4.8, 0.73, end.z));
+            g.yaw = PI * 0.5;
+            g.grounded = true;
+            g.keys.extend([K::W, K::Space]);
+            for _ in 0..130 {
+                g.tick(1. / 120., blocks);
+                if g.deck.is_some() {
+                    break;
+                }
+            }
+            println!("Jump from pier to {slot} {:?} {:?}", g.feet, g.deck);
+            assert_eq!(g.deck.unwrap().slot, slot);
+            g.keys.clear();
+            g.board();
+            assert!(g.riding && g.deck.is_none());
+            g.climb();
+            assert_eq!(g.deck.unwrap().slot, slot);
+            g.pier();
+            assert!(g.deck.is_none());
+        }
+    }
+    #[test]
+    fn water_climb_and_jump_on_bow() {
+        let blocks = &scene().blocks;
+        for i in 0..3 {
+            let mut g = Game::new();
+            let v = g.vessel_at(i);
+            g.relocate(v.tr.transform_point3(vec3(0., -1.24, -4.13)));
+            g.climb();
+            assert!(g.grounded && !g.swim);
+            let q = g.deck.unwrap().local;
+            assert!(q.z < -2.5);
+            g.keys.insert(K::Space);
+            let mut high = 0f32;
+            for _ in 0..140 {
+                g.tick(1. / 120., blocks);
+                high = high.max(g.deck.unwrap().local.y - q.y)
+            }
+            assert!(g.grounded && high > 0.89);
+            g.reset();
+            assert!(g.deck.is_none())
+        }
+    }
+    #[test]
+    fn material_by_contact() {
+        let field = &scene().blocks;
+        assert_eq!(field.footstep(vec3(4.2, 0.73, -10.), -0.2), audio::WOOD);
+        for (kind, sound) in [
+            (2, audio::STONE),
+            (6, audio::STONE),
+            (8, audio::WOOD),
+            (1, audio::WOOD),
+        ] {
+            let mut matches = 0;
+            for group in scene().groups.iter().filter(|g| g.kind == kind) {
+                for obj in &group.items {
+                    let mut q = obj.pos();
+                    if q.y < 0. || q.y > 10. {
+                        continue;
+                    }
+                    q.y = field.surface(q, 0.205, 1.35);
+                    if q.y > ground(q) + 0.05 && field.footstep(q, -0.2) == sound {
+                        matches += 1;
+                        if matches >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
+            println!("support group {kind}: {matches} samples of material {sound}");
+            assert!(matches > 0, "contact kind {kind}");
+        }
+        let mut found = [0; 7];
+        for x in -180..=0 {
+            let p = level(vec3(x as f32 * 0.124, 0., 2.));
+            found[field.footstep(p, -0.2)] += 1;
+        }
+        println!("Terrain samples {:?}", found);
+        for m in [audio::SAND, audio::DAMP, audio::SOIL] {
+            assert!(found[m] > 0)
+        }
+    }
+    #[test]
+    fn closed_stem() {
+        // Cast rays down the old slit at three offsets. Require the outer skin to
+        // intercept the ray before the camera could see any deck furniture.
+        for reduced in [false, true] {
+            let boat = mesh::with_lod(reduced, || hull(true));
+            for x in [-0.005, 0., 0.005] {
+                for i in 0..77 {
+                    let y = 0.238 + i as f32 * 0.0105;
+                    let start = vec3(x, y, -4.6);
+                    let hit = boat.i.chunks_exact(3).any(|idx| {
+                        let [a, b, c] =
+                            [0, 1, 2].map(|n| Vec3::from_slice(&boat.v[idx[n] as usize]));
+                        if a.z.min(b.z).min(c.z) > -3.451 {
+                            return false;
+                        }
+                        let e = b - a;
+                        let f = c - a;
+                        let v = start - a;
+                        let det = e.xy().perp_dot(f.xy());
+                        if det.abs() < 1e-10 {
+                            return false;
+                        }
+                        let u = v.xy().perp_dot(f.xy()) / det;
+                        let w = e.xy().perp_dot(v.xy()) / det;
+                        u >= -1e-4
+                            && w >= -1e-4
+                            && u + w <= 1.0001
+                            && (a + u * e + w * f).z < -3.451
+                    });
+                    assert!(hit, "gap x={x} y={y} coarse={reduced}");
+                }
+            }
+        }
     }
     #[test]
     fn access_steps() {
@@ -1075,6 +1275,43 @@ mod tests {
             assert!(!b.riding && b.feet.distance(a.feet) < 3.);
             println!("ECDSA owner login, third boat seat and cross-client teleport OK");
         }
+        a.embark(1);
+        let pump = |a: &mut Game, b: &mut Game, n| {
+            for _ in 0..n {
+                for g in [&mut *a, &mut *b] {
+                    g.tick(0.008, field);
+                    g.tick(0.008, field);
+                    g.multiplayer(0.016);
+                }
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        };
+        pump(&mut a, &mut b, 36);
+        assert!(a.riding && a.net.seat == 0);
+        b.embark(1);
+        pump(&mut a, &mut b, 32);
+        assert!(b.riding && b.net.seat == 1);
+        b.climb();
+        b.keys.insert(K::W);
+        a.keys.insert(K::W);
+        pump(&mut a, &mut b, 106);
+        b.keys.clear();
+        a.keys.insert(K::D);
+        pump(&mut a, &mut b, 38);
+        let d = b.deck.unwrap();
+        let on_deck = a.net.others[0].local.unwrap();
+        assert!(d.slot == 1 && d.local.z < -2.8 && b.net.seat < 0 && !b.riding);
+        assert_eq!(on_deck[0], 1.);
+        assert!((on_deck[3] - d.local.z).abs() < 0.16);
+        assert!(a.ship.w > 4.);
+        println!(
+            "Network walk while turning, speed {:0.1}, local z {:0.2}, captain saw {:0.2}",
+            a.ship.w, d.local.z, on_deck[3]
+        );
+        b.board();
+        pump(&mut a, &mut b, 32);
+        assert!(b.deck.is_none() && b.net.seat == 1 && b.riding);
+        assert!(a.net.others[0].local.is_none());
         a.net.disconnect();
         b.net.disconnect();
     }
@@ -1348,6 +1585,7 @@ mod tests {
         let h = rocks.surface(q, 0.01, 1.7);
         println!("Rock top {q:?}, collision height {h}");
         assert!((h - q.y).abs() < 0.07);
+        assert_eq!(rocks.footstep(q, -0.2), audio::STONE);
         s.riding = true;
         s.chase = true;
         s.yaw = s.ship.z;

@@ -270,7 +270,7 @@ export class Archipelago extends DurableObject {
         if(!peer || peer===entry || p.seat>=0)return;
         entry.cool=now+1250;
         if(peer.p.seat===0)r.fleet[peer.p.slot][3]=0;
-        peer.p.seat=-1;peer.p.gate=0;
+        peer.p.seat=-1;peer.p.gate=0;delete peer.p.deck;
         send(peer.ws,{t:"warp",o:p.body.slice(0,3)});
         send(ws,{t:"summoned"});
         return;
@@ -284,6 +284,7 @@ export class Archipelago extends DurableObject {
           const used=Array.from(r.players.values()).filter(e=>e.p.slot===p.slot).map(e=>e.p.seat);
           p.seat = [0, 1, 2, 3].find((i) => !used.includes(i)) ?? -1;
           if (p.seat < 0) send(ws, { t: "busy" });
+          else delete p.deck;
         }
         entry.time = now;
         return;
@@ -320,6 +321,14 @@ export class Archipelago extends DurableObject {
         clamp(duck, 0, 1),
         swim ? 1 : 0,
       ].map(round);
+      // Optional local deck pose for V clients. Standing never grants helm authority.
+      if (r.v5 && p.seat < 0 && !swim && valid(m.deck,5)
+          && Number.isInteger(m.deck[0]) && m.deck[0]>=0 && m.deck[0]<3
+          && Math.abs(m.deck[1])<=1.4 && m.deck[2]>=0 && m.deck[2]<4.3
+          && m.deck[3]>=-3.8 && m.deck[3]<=3.45) {
+        p.deck=m.deck.map(round);
+        p.deck[4]=round(m.deck[4]%6.283185);
+      } else if(p.deck) delete p.deck;
       p.ping = Math.round(clamp(m.ping, 0, 9999));
       p.a = Math.trunc(clamp(m.a, 0, 11));
       p.em = Math.trunc(clamp(m.em, 0, 6));

@@ -19,6 +19,7 @@ pub const HERO: [&str; 7] = [
 #[derive(Deserialize, Clone, Default, Debug)]
 #[serde(default)]
 pub struct Player {
+    pub deck: Option<[f32; 5]>,
     pub gate: usize,
     pub best: u32,
     pub owner: bool,
@@ -54,6 +55,7 @@ pub struct Snapshot {
     v: [f32; 3],
 }
 pub struct Peer {
+    pub local: Option<[f32; 5]>,
     pub p: Player,
     pub pose: [f32; 9],
 }
@@ -69,6 +71,7 @@ struct Link {
     rx: Receiver<Snapshot>,
 }
 pub struct Session {
+    goals: [Vec4; 3],
     pub fleet: [Vec4; 3],
     pub slot: usize,
     pub owner: bool,
@@ -97,6 +100,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             name: String::new(),
+            goals: harbor::FLEET,
             fleet: harbor::FLEET,
             slot: 0,
             owner: false,
@@ -220,7 +224,7 @@ fn exchange(
                 break;
             }
             if last.elapsed() >= Duration::from_millis(48) {
-                let msg = json!({"t":"move","n":clock.elapsed().as_millis() as u64+1,"a":current.a,"em":current.em,"et":current.et,"act":current.act,"wind":current.wind,"body":current.body,"boat":boat,"ping":rtt});
+                let msg = json!({"t":"move","n":clock.elapsed().as_millis() as u64+1,"a":current.a,"em":current.em,"et":current.et,"act":current.act,"wind":current.wind,"deck":current.deck,"body":current.body,"boat":boat,"ping":rtt});
                 if socket.send(Message::text(msg.to_string())).is_err() {
                     break;
                 }
@@ -410,7 +414,7 @@ impl Session {
 }
 pub fn seat_position(i: i32) -> Vec3 {
     vec3(
-        if i == 1 || i == 3 { 0.538 } else { -0.49 },
+        if i == 1 || i == 3 { 0.709 } else { -0.709 },
         1.518,
         if i > 1 { 1.81 } else { 0.44 },
     )
@@ -428,6 +432,7 @@ impl Game {
                 self.eye
             };
             let player = Player {
+                deck: self.deck_pose(),
                 a: self.avatar,
                 em: self.play.em,
                 et: self.play.et,
@@ -535,6 +540,7 @@ impl Game {
                     }
                     self.helm.best = me.best;
                     if seat >= 0 {
+                        self.deck = None;
                         self.helm.fly = false
                     }
                     if seat >= 0 && self.net.slot != me.slot.min(2) {
@@ -545,11 +551,10 @@ impl Game {
                         let mut b = Vec4::from_array(entry);
                         let prev = self.net.fleet[j];
                         b.z = prev.z + wrap(b.z - prev.z);
-                        self.net.fleet[j] = if first || prev.xy().distance(b.xy()) > 5. {
-                            b
-                        } else {
-                            prev.lerp(b, 0.72)
-                        };
+                        self.net.goals[j] = b;
+                        if first || prev.xy().distance(b.xy()) > 6. {
+                            self.net.fleet[j] = b
+                        }
                         if j == self.net.slot {
                             self.net.boat = b;
                         }
@@ -584,7 +589,11 @@ impl Game {
                         if let Some(q) = self.net.others.iter_mut().find(|q| q.p.id == p.id) {
                             q.p = p;
                         } else {
-                            self.net.others.push(Peer { pose: p.body, p })
+                            self.net.others.push(Peer {
+                                local: p.deck,
+                                pose: p.body,
+                                p,
+                            })
                         }
                     }
                     if self.net.flash <= 0. {
@@ -594,7 +603,7 @@ impl Game {
                 }
                 "busy" => {
                     self.net.status = "Катер занят".into();
-                    self.toast("Все четыре места заняты".into());
+                    self.toast("Кресла заняты    ·    X  Встать на палубу".into());
                     self.net.flash = 3.;
                     self.menu_dirty = true
                 }
@@ -623,6 +632,18 @@ impl Game {
             return;
         }
         let alpha = 1. - (-dt * 16.).exp();
+        for j in 0..3 {
+            if self.net.slot == j {
+                continue;
+            }
+            let mut g = self.net.goals[j];
+            let offset = forward(g.z) * g.w * (0.083 + self.net.ping as f32 * 0.0005).min(0.2);
+            g.x += offset.x;
+            g.y += offset.z;
+            let b = self.net.fleet[j];
+            g.z = b.z + wrap(g.z - b.z);
+            self.net.fleet[j] = b.lerp(g, alpha);
+        }
         if self.net.seat != 0 {
             let mut b = self.net.boat;
             b.z = self.ship.z + wrap(b.z - self.ship.z);
@@ -646,7 +667,22 @@ impl Game {
                 self.eye = self.seat()
             }
         }
+        self.carry();
         for q in &mut self.net.others {
+            q.local = match (q.local, q.p.deck) {
+                (Some(mut a), Some(b)) if a[0] == b[0] => {
+                    for k in 1..=4 {
+                        a[k] += alpha
+                            * if k == 4 {
+                                wrap(b[k] - a[k])
+                            } else {
+                                b[k] - a[k]
+                            }
+                    }
+                    Some(a)
+                }
+                _ => q.p.deck,
+            };
             if q.p.em > 0 {
                 q.p.et += dt
             }
@@ -699,11 +735,22 @@ impl Actor {
         let Some(q) = peer else { return };
         let a = q.pose;
         let seated = q.p.seat >= 0;
-        let eye = vec3(a[0], a[1], a[2]);
+        let standing = q.local.filter(|d| !seated && (0.0..=2.0).contains(&d[0]));
+        let mut eye = vec3(a[0], a[1], a[2]);
+        let mut yaw = a[3];
+        if let Some(d) = standing {
+            let slot = d[0] as usize;
+            eye = s
+                .vessel_at(slot)
+                .tr
+                .transform_point3(vec3(d[1], d[2], d[3]))
+                + Vec3::Y * (1.685 - 0.55 * a[7]);
+            yaw = s.ship_at(slot).z + d[4];
+        }
         let transform = if seated {
             s.vessel_at(q.p.slot)
         } else {
-            Ins::new(eye, -a[3], Vec3::ONE, Vec3::ONE)
+            Ins::new(eye, -yaw, Vec3::ONE, Vec3::ONE)
         };
         let dist = transform.pos().distance_squared(s.eye);
         if dist > 90. * 90. {

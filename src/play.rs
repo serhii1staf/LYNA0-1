@@ -593,6 +593,41 @@ impl Game {
             self.pitch = -0.209;
             self.eye = self.seat();
         }
+        if (43..=46).contains(&n) {
+            self.hour = 15.2;
+            self.helm.fps = false;
+            self.ship = vec4(42., -14., 0., if n == 43 { 0. } else { 9. });
+            self.play.notice = 0.;
+            self.net.slot = 0;
+            self.transit = 0.;
+            self.helm.fly = false;
+            self.grounded = true;
+            if n == 43 {
+                self.eye = vec3(42., 1.045, -19.88);
+                self.yaw = PI;
+                self.pitch = -0.121;
+                self.zoom = 0.;
+                self.chase = false;
+            } else {
+                let (p, y, id) = match n {
+                    44 => (vec3(0.04, 0., -2.34), 2.29, 6),
+                    45 => (vec3(-0.36, 0., 3.), 0.612, 5),
+                    _ => (vec3(0., 0., 2.78), 0., 5),
+                };
+                self.yaw = y;
+                self.avatar = id;
+                self.stand_here(0, p);
+                self.pitch = if n == 46 { -0.378 } else { -0.253 };
+                self.chase = n != 46;
+                self.zoom = if n == 44 {
+                    1.18
+                } else if n == 45 {
+                    1.29
+                } else {
+                    0.
+                };
+            }
+        }
         if n == 37 {
             self.pause = true;
             self.page = 1;

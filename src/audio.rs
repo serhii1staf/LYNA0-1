@@ -105,6 +105,120 @@ pub fn listener(g: &Game) -> State {
         thrust: if g.swim { g.stride } else { 0. },
     }
 }
+pub const SAND: usize = 1;
+pub const DAMP: usize = 2;
+pub const SOIL: usize = 3;
+pub const STONE: usize = 4;
+pub const SPLASH: usize = 5;
+pub const WOOD: usize = 6;
+const VARIANTS: usize = 6;
+const LENGTH: usize = 14400;
+// Generated once outside the 48 kHz loop. Pitch, contact delay and loose grains vary per footfall.
+struct Steps {
+    clips: Vec<Vec<f32>>,
+    last: usize,
+    cursor: usize,
+    index: usize,
+}
+impl Steps {
+    fn new() -> Self {
+        let clips = (0..WOOD * VARIANTS)
+            .map(|i| Self::make(i / VARIANTS + 1, i))
+            .collect();
+        Self {
+            clips,
+            last: 0,
+            cursor: LENGTH,
+            index: 0,
+        }
+    }
+    fn make(kind: usize, seed: usize) -> Vec<f32> {
+        let mut rng = Dice((seed as u32 + 23) * 294937);
+        let tuning = 0.91 + rng.unit() * 0.18;
+        let toe = 0.069 + rng.unit() * 0.043;
+        let mut slow = 0.;
+        let mut mid = 0.;
+        let mut fine = 0.;
+        let mut grit = 0.;
+        let mut grit2 = 0.;
+        let mut out = Vec::with_capacity(LENGTH);
+        for i in 0..LENGTH {
+            let t = i as f32 / 48000.;
+            let w = rng.unit() - 0.5;
+            slow += 0.021 * (w - slow);
+            mid += 0.21 * (w - mid);
+            fine += 0.58 * (w - fine);
+            let u = t - toe;
+            let env = |dt: f32, attack: f32, fall: f32| {
+                smooth(0., attack, dt) * (-dt.max(0.) / fall).exp()
+            };
+            let mode = |dt: f32, hz: f32, fall: f32| {
+                (TAU * dt * tuning * hz).sin() * env(dt, 0.0015, fall)
+            };
+            let scuff = env(u, 0.027, 0.044);
+            let thud = mode(t, 74., 0.031) + 0.5 * mode(u, 92., 0.023);
+            grit *= 0.981;
+            if rng.unit() < 0.004 {
+                grit += rng.unit() - 0.5
+            }
+            grit2 += 0.35 * (grit - grit2);
+            let crack = grit - grit2;
+            let sound = match kind {
+                SAND => {
+                    (mid * 0.48 + slow * 2.35) * (env(t, 0.031, 0.067) + 0.47 * scuff)
+                        + 0.023 * thud
+                }
+                DAMP => {
+                    (mid * 0.23 + slow * 2.64) * (env(t, 0.017, 0.049) + 0.87 * scuff)
+                        + 0.054 * thud
+                        + 0.028 * mode(u, 161., 0.028)
+                }
+                SOIL => {
+                    0.087 * thud
+                        + slow * 2.1 * env(t, 0.012, 0.052)
+                        + ((fine - mid) * 0.32 + 3.6 * crack)
+                            * (env(t, 0.013, 0.041) + 1.28 * scuff)
+                }
+                STONE => {
+                    0.097 * mode(t, 497., 0.010)
+                        + 0.061 * mode(t, 1210., 0.008)
+                        + 0.052 * mode(u, 742., 0.012)
+                        + 0.119 * mode(t, 168., 0.026)
+                        + (w * 0.31 + mid * 0.98)
+                            * (env(t, 0.001, 0.014) + 0.68 * env(u, 0.003, 0.017))
+                        + (fine - mid) * 0.16 * scuff
+                }
+                WOOD => {
+                    0.093 * mode(t, 122., 0.049)
+                        + 0.081 * mode(t, 231., 0.039)
+                        + 0.047 * mode(t, 374., 0.024)
+                        + 0.061 * mode(u, 139., 0.041)
+                        + 0.04 * mode(u, 302., 0.029)
+                        + (mid * 1.23 + w * 0.13)
+                            * (env(t, 0.002, 0.018) + 0.59 * env(u, 0.004, 0.017))
+                }
+                _ => {
+                    (slow * 2.56 + mid * 0.59 + crack * 2.) * (env(t, 0.033, 0.064) + scuff)
+                        + 0.029 * env(u, 0.018, 0.045) * (TAU * u * (460. + 1800. * u)).sin()
+                }
+            };
+            out.push(sound * (1. - smooth(0.252, 0.299, t)));
+        }
+        out
+    }
+    fn trigger(&mut self, kind: usize, r: &mut Dice) {
+        self.last = (self.last + 1 + (r.unit() * (VARIANTS - 1) as f32) as usize) % VARIANTS;
+        self.index = (kind - 1) * VARIANTS + self.last;
+        self.cursor = 0;
+    }
+    fn next(&mut self) -> f32 {
+        if self.cursor == LENGTH {
+            return 0.;
+        }
+        self.cursor += 1;
+        self.clips[self.index][self.cursor - 1]
+    }
+}
 pub fn start() -> SyncSender<State> {
     let (tx, rx) = sync_channel::<State>(8);
     std::thread::spawn(move || unsafe {
@@ -148,6 +262,7 @@ pub fn start() -> SyncSender<State> {
         let mut vol = 0.;
         let mut phase = 0f32;
         let mut click = 0f32;
+        let mut steps = Steps::new();
         let mut typ = 0usize;
         let mut motor = 0.;
         let mut rev = 0.;
@@ -164,6 +279,9 @@ pub fn start() -> SyncSender<State> {
                         if st.depth > 0.08 || st.thrust > 0.01 {
                             click = 0.;
                             typ = 0;
+                            steps.cursor = LENGTH;
+                        } else if (SAND..=WOOD).contains(&st.step) {
+                            steps.trigger(st.step, &mut r);
                         } else if st.step != 0 {
                             typ = st.step;
                             click = 1.
@@ -211,15 +329,12 @@ pub fn start() -> SyncSender<State> {
                         * s.surf
                 }
                 let foot = match typ {
-                    1 => noise * 0.55 + low * 2.,
-                    2 => noise * 0.28 + low * 2.6,
-                    3 => noise * 0.9 + low,
-                    4 => w * 0.26 + noise * 0.9,
                     9 => low * 1.71 * (1. - click) + noise * 0.215,
                     10 => (t * TAU * 659.).sin() * 0.137 + (t * TAU * 988.).sin() * 0.074,
                     11 => bass * 2.18 + low * 2.3 + noise * 0.44 * click,
-                    _ => noise * 0.56 + low * 3.2,
+                    _ => 0.,
                 };
+                let step = steps.next();
                 let under = (bass * 3.24 + low * 0.26 + engine * 0.33 + s.thrust * low * 1.52)
                     * (1. + 0.16 * (t * 2.28).sin());
                 for c in 0..2 {
@@ -228,7 +343,7 @@ pub fn start() -> SyncSender<State> {
                         * (if c == 0 { 1. - s.pan } else { 1. + s.pan });
                     let signal = (surface + surf) * (1. - s.depth)
                         + under * s.depth
-                        + foot * click * (1. - click) * 2.93 * (1. - s.depth).powi(3)
+                        + (step + foot * click * (1. - click) * 2.93) * (1. - s.depth).powi(3)
                         + s.thrust * (0.18 + 0.13 * (t * 3.26).cos()) * (low * 2.4 + bass * 1.9);
                     pair[c] = (signal * vol * 25000.).clamp(-32760., 32760.) as i16;
                 }
@@ -247,4 +362,54 @@ pub fn start() -> SyncSender<State> {
         waveOutClose(h);
     });
     tx
+}
+#[cfg(test)]
+#[test]
+fn surface_recordings() {
+    let bank = Steps::new();
+    let mut samples = Vec::<i16>::new();
+    for k in [SAND, DAMP, SOIL, STONE, WOOD, SPLASH] {
+        let mut energy = 0.;
+        for j in 0..4 {
+            let clip = &bank.clips[(k - 1) * VARIANTS + j];
+            assert!(clip.iter().all(|x| x.is_finite() && x.abs() < 1.));
+            energy += clip.iter().map(|x| x * x).sum::<f32>();
+            samples.extend(clip.iter().map(|x| (x * 39500.) as i16));
+            samples.resize(samples.len() + 7200, 0);
+        }
+        samples.resize(samples.len() + 9600, 0);
+        println!(
+            "footstep {}: rms {:0.4}",
+            k,
+            (energy / (4 * LENGTH) as f32).sqrt()
+        );
+        assert!(energy > 2.);
+    }
+    if let Ok(path) = std::env::var("LAGUNA_STEP_PREVIEW") {
+        let mut f = std::fs::File::create(path).unwrap();
+        let bytes = samples.len() as u32 * 2;
+        for b in [
+            b"RIFF".as_slice(),
+            &(bytes + 36).to_le_bytes(),
+            b"WAVEfmt ",
+            &16u32.to_le_bytes(),
+            &1u16.to_le_bytes(),
+            &1u16.to_le_bytes(),
+            &48000u32.to_le_bytes(),
+            &96000u32.to_le_bytes(),
+            &2u16.to_le_bytes(),
+            &16u16.to_le_bytes(),
+            b"data",
+            &bytes.to_le_bytes(),
+        ] {
+            f.write_all(b).unwrap()
+        }
+        f.write_all(
+            &samples
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap();
+    }
 }

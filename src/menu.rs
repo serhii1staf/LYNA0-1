@@ -413,6 +413,7 @@ impl Game {
         self.play.at_range = false;
         let g = Self::new();
         self.eye = g.eye;
+        self.deck = None;
         self.feet = g.feet;
         self.pitch = g.pitch;
         self.yaw = g.yaw;
@@ -769,7 +770,7 @@ impl Game {
                         let dist = self.eye.xz().distance(self.ship_at(i).xy());
                         (
                             harbor::NAMES[i],
-                            format!("{:0.0} м     ·     {} / 4", dist, count),
+                            format!("{:0.0} м   ·   кресла {} / 4", dist, count),
                         )
                     };
                     vec![
@@ -882,7 +883,7 @@ impl Game {
                     603,
                     17.,
                     MUTE,
-                    "На каждый катер помещаются четыре человека.",
+                    "Четыре кресла и свободная палуба для друзей.",
                     false,
                     false,
                 );
@@ -905,8 +906,8 @@ impl Game {
                     "Пробел   Вверх      Ctrl   Вниз      Shift   Ускорение",
                 ),
                 6 => (
-                    "E   Выйти из катера     V   Камера     B   Свободный обзор",
-                    "Разгоняйтесь на W, поворачивайте A и D.",
+                    "Enter   Занять кресло        X   Встать на палубу",
+                    "X  Встать с кресла     Пробел + движение  Спрыгнуть",
                 ),
 
                 4 => (
@@ -1137,7 +1138,7 @@ impl Game {
                     17.,
                     CYAN,
                     &format!(
-                        "Ворота  {} / 7     {}  {:0.0} м     ·    F8  Порт",
+                        "Ворота  {} / 7     {}  {:0.0} м     ·    X  Палуба",
                         gate + 1,
                         arrow,
                         delta.length()
@@ -1268,9 +1269,15 @@ impl Game {
                 } else {
                     ["Исследователь", "Звезда", "Медуза", "Водолаз", "Наутилус"][avatar]
                 };
+                let standing = if j == 0 {
+                    self.deck.map(|d| d.slot)
+                } else {
+                    self.net.others[j - 1].p.deck.map(|d| d[0] as usize)
+                };
                 let role = match seat {
                     0 => "    ·    Капитан",
                     1..=3 => "    ·    Пассажир",
+                    _ if standing.is_some() => "    ·    Палуба",
                     _ => "",
                 };
                 a.text(
@@ -1280,7 +1287,9 @@ impl Game {
                     MUTE,
                     &format!(
                         "{hero}{role}{}",
-                        if seat >= 0 {
+                        if let Some(k) = standing {
+                            format!("  {}", k + 1)
+                        } else if seat >= 0 {
                             format!(
                                 "  {}",
                                 1 + if j == 0 {

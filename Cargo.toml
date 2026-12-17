@@ -1,6 +1,6 @@
 [package]
 name = "Laguna"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 [dependencies]
 miniquad = "=0.4.11"

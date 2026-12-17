@@ -95,6 +95,7 @@ impl Game {
             return;
         }
         self.locate_ship(i);
+        self.deck = None;
         self.riding = true;
         self.zoom = 1.;
         self.aim_zoom = 1.;
@@ -113,6 +114,7 @@ impl Game {
             self.net.leaving = true;
             self.net.seat_cmd(false)
         }
+        self.deck = None;
         self.riding = false;
         self.helm.fly = false;
         self.play.act = 0;
@@ -140,7 +142,7 @@ impl Game {
         self.relocate(vec3(4.28, 0.73, -11.));
         self.yaw = PI * 0.5;
         self.pitch = -0.166;
-        self.toast("Пристань   ·   E  Сесть рядом      F8  Выбрать катер".into())
+        self.toast("Пристань    ·    E  Кресло    ·    X  Палуба    ·    F8  Катера".into())
     }
     pub fn contacts(&self, p: Vec3, d: Vec3) -> bool {
         for j in 0..3 {

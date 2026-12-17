@@ -66,7 +66,7 @@ impl Profile {
 }
 enum Solid {
     Disc(Vec3, f32, f32),
-    Shape(Mat4, usize, Vec2),
+    Shape(Mat4, usize, Vec2, usize),
 }
 fn cell(p: Vec2) -> (i32, i32) {
     let c = (p * 0.125).floor().as_ivec2();
@@ -123,7 +123,16 @@ impl Field {
                         f.add(
                             i.pos().xz(),
                             size,
-                            Solid::Shape(i.tr.inverse(), id, vec2(i.pos().y, i.tr.y_axis.y)),
+                            Solid::Shape(
+                                i.tr.inverse(),
+                                id,
+                                vec2(i.pos().y, i.tr.y_axis.y),
+                                if matches!(g.kind, 2 | 6) {
+                                    audio::STONE
+                                } else {
+                                    audio::WOOD
+                                },
+                            ),
                         )
                     }
                 }
@@ -145,15 +154,57 @@ impl Field {
             .map(|i| &self.solids[*i])
     }
     pub fn surface(&self, p: Vec3, r: f32, h: f32) -> f32 {
-        let mut top = ground(p).max(harbor::deck(p, r).unwrap_or(-90.));
+        self.support(p, r, h).0
+    }
+    // Resolve the sound from the same highest contact as the walking capsule.
+    pub fn footstep(&self, p: Vec3, sea: f32) -> usize {
+        let (top, material) = self.support(p, 0.205, 1.35);
+        if p.y < sea - 0.01 {
+            return audio::SPLASH;
+        }
+        if (top - p.y).abs() < 0.035 && material != 0 {
+            return material;
+        }
+        let x = p.x;
+        let z = p.z;
+        let normal = vec3(
+            height(x - 0.3, z) - height(x + 0.3, z),
+            0.6,
+            height(x, z - 0.3) - height(x, z + 0.3),
+        )
+        .normalize();
+        // Same blend cut-offs and noise coordinates as terrain() and solid.glsl.
+        if 1. - normal.y + (p.y - 14.).max(0.) * 0.009 > 0.28 {
+            audio::STONE
+        } else if p.y + noise(x * 0.123, z * 0.127) * 0.89 + noise(x * 0.52, z * 0.52) * 0.29 > 1.75
+        {
+            audio::SOIL
+        } else if p.y + noise(x * 0.52, z * 0.52) * 0.07 < 0.34 {
+            audio::DAMP
+        } else {
+            audio::SAND
+        }
+    }
+    fn support(&self, p: Vec3, r: f32, h: f32) -> (f32, usize) {
+        let mut top = ground(p);
+        let mut kind = 0;
+        if let Some(y) = harbor::deck(p, r) {
+            if y >= top {
+                top = y;
+                kind = audio::WOOD
+            }
+        }
         for s in self.near(p) {
             match *s {
                 Solid::Disc(c, rad, dy) => {
                     if c.y < p.y + h && c.xz().distance_squared(p.xz()) < (r + rad).powi(2) {
-                        top = top.max(c.y + dy)
+                        if c.y + dy > top {
+                            top = c.y + dy;
+                            kind = audio::WOOD
+                        }
                     }
                 }
-                Solid::Shape(inv, id, y) => {
+                Solid::Shape(inv, id, y, mat) => {
                     let m = &self.profiles[id];
                     let a = inv.transform_point3(p).xz();
                     let x = inv.x_axis.xz() * r;
@@ -163,13 +214,16 @@ impl Field {
                     for d in [Vec2::ZERO, x, -x, z, -z, u, -u, v, -v] {
                         let b = m.at(a + d) * y.y + Vec2::splat(y.x);
                         if b.x < p.y + h {
-                            top = top.max(b.y)
+                            if b.y > top {
+                                top = b.y;
+                                kind = mat
+                            }
                         }
                     }
                 }
             }
         }
-        top
+        (top, kind)
     }
     pub fn walk(&self, old: Vec3, p: &mut Vec3, v: &mut Vec3, swim: bool, duck: f32) -> f32 {
         let h = 1.79 - duck * 0.55;
