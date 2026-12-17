@@ -259,9 +259,14 @@ impl Game {
         }
     }
     pub fn seat(&self) -> Vec3 {
+        let offset = if self.net.seat <= 0 {
+            vec3(0., -0.078, 0.081)
+        } else {
+            Vec3::ZERO
+        };
         let first = vessel(self)
             .tr
-            .transform_point3(net::seat_position(self.net.seat));
+            .transform_point3(net::seat_position(self.net.seat) + offset);
         if self.zoom > 0.001 {
             let p = first.lerp(
                 vessel(self).pos() - forward(self.yaw) * 10.6 + Vec3::Y * 3.65,
@@ -300,7 +305,7 @@ impl Game {
             1.
         };
         if self.riding {
-            self.pitch = if self.chase { -0.224 } else { -0.092 }
+            self.pitch = if self.chase { -0.224 } else { -0.231 }
         }
     }
     pub fn board(&mut self) {
@@ -355,7 +360,7 @@ impl Game {
             self.ship.w *= 0.12;
         } else {
             self.yaw = self.ship.z;
-            self.pitch = -0.12;
+            self.pitch = -0.231;
             self.duck = 0.;
             self.swim = false;
         }
@@ -407,6 +412,9 @@ impl Game {
             }
         }
         let pilot = !self.net.joined || self.net.seat == 0;
+        if !self.riding || !pilot {
+            self.rudder *= (-dt * 6.4).exp();
+        }
         if self.riding && pilot {
             let dir = if self.ship.w < -0.2 { -1. } else { 1. };
             self.rudder += (b - self.rudder) * (1. - (-dt * 6.4).exp());

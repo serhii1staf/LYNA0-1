@@ -48,6 +48,7 @@ pub struct Renderer {
     pub dynamic: Gpu,
     pub items: Gpu,
     pub glass: Gpu,
+    steering: Gpu,
     pier: Gpu,
     boats: usize,
     extras: gpu::Gpu,
@@ -176,6 +177,7 @@ impl Renderer {
             items: Gpu::new(&Mesh::default()),
             dynamic: Gpu::new(&Mesh::default()),
             glass: Gpu::new(&glass()),
+            steering: Gpu::new(&steering_wheel()),
             pier: Gpu::new(&mesh::with_lod(true, harbor::pier_model)),
             boats: 0,
             extras: Gpu::new(&mesh::with_lod(true, || hull(true))),
@@ -332,6 +334,7 @@ impl Renderer {
         } else {
             self.extras.draw(self.boats)
         }
+        self.steering.draw(self.boats);
         self.parts[1].draw(1);
         for a in &self.peers {
             a.draw(g.vp)
@@ -398,6 +401,12 @@ impl Renderer {
             self.boats += 1;
         }
         self.glass.set(&boats[..self.boats]);
+        let wheels = boats.map(|mut b| {
+            let slot = (b.color.w as usize).saturating_sub(1);
+            b.tr *= helm_frame(s.steering(slot));
+            b
+        });
+        self.steering.set(&wheels[..self.boats]);
         boats[..self.boats].sort_by(|a, b| {
             a.pos()
                 .distance_squared(s.eye)

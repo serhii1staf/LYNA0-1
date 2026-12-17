@@ -628,6 +628,20 @@ impl Game {
                 };
             }
         }
+        if (47..=49).contains(&n) {
+            self.ship = vec4(41., -14., 1.34, 0.);
+            self.hour = 15.3;
+            self.time = 3.4;
+            self.helm.fps = false;
+            self.riding = true;
+            self.rudder = (n as f32 - 48.) * 0.99;
+            self.net.seat = 0;
+            self.pitch = -0.44;
+            self.yaw = self.ship.z;
+            self.chase = false;
+            self.zoom = 0.;
+            self.eye = self.seat();
+        }
         if n == 37 {
             self.pause = true;
             self.page = 1;

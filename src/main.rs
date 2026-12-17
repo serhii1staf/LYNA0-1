@@ -525,7 +525,7 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench { 22 } else { 46 }) {
+                if n == (if self.bench { 22 } else { 49 }) {
                     window::quit()
                 }
             }
@@ -691,7 +691,7 @@ impl EventHandler for App {
             K::V if s.riding => {
                 s.chase = !s.chase;
                 s.yaw = s.ship.z;
-                s.pitch = if s.chase && s.riding { -0.239 } else { -0.131 };
+                s.pitch = if s.chase && s.riding { -0.239 } else { -0.231 };
                 s.from = s.eye;
                 s.transit = 1.
             }
@@ -837,7 +837,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  V   •   0.5.1   •   Архипелаг".into(),
+        window_title: "Лагуна  V   •   0.5.3   •   Архипелаг".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -856,7 +856,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna51", "../../outputs/Laguna51"]
+                let p = ["../Laguna53", "../../outputs/Laguna53"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -1039,6 +1039,33 @@ mod tests {
                     });
                     assert!(hit, "gap x={x} y={y} coarse={reduced}");
                 }
+            }
+        }
+    }
+    #[test]
+    fn steering_and_return() {
+        let blocks = &scene().blocks;
+        for i in 0..3 {
+            let mut s = Game::new();
+            s.embark(i);
+            for (key, sign) in [(K::A, -1.), (K::D, 1.)] {
+                let zero = helm_frame(0.);
+                s.keys.insert(key);
+                for _ in 0..90 {
+                    s.tick(1. / 120., blocks)
+                }
+                let angle = s.steering(i);
+                assert!(angle * sign > 0.98);
+                let turned = helm_frame(angle);
+                assert!(turned.w_axis.distance(zero.w_axis) < 0.00001);
+                assert!(turned.y_axis.x * sign > 0.7);
+                assert!((helm_grip(angle, -1.).y - helm_grip(angle, 1.).y) * sign > 0.2);
+                assert_eq!(s.steering((i + 1) % 3), 0.);
+                s.keys.clear();
+                for _ in 0..142 {
+                    s.tick(1. / 120., blocks)
+                }
+                assert!(s.steering(i).abs() < 0.001);
             }
         }
     }

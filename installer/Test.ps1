@@ -1,4 +1,4 @@
-﻿param([string]$Installer,[string]$Repair,[string]$Workspace)
+param([string]$Installer,[string]$Repair,[string]$Workspace)
 $ErrorActionPreference='Stop'
 $OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8
 if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Run with pwsh -STA'}
@@ -6,7 +6,7 @@ if([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA'){throw 'Run with p
 $western=[Text.Encoding]::GetEncoding(1252)
 $cyr=[Text.Encoding]::GetEncoding(1251)
 $dir=Join-Path (Resolve-Path $Workspace).Path ([Guid]::NewGuid().ToString('N'))
-$root=Join-Path $dir 'Bruker\Programs\Laguna\0.5.1'
+$root=Join-Path $dir 'Bruker\Programs\Laguna\0.5.3'
 $desktop=Join-Path $dir 'Bruker\Desktop'
 $menu=Join-Path $dir 'Bruker\Start Menu\Programs'
 $null=New-Item -ItemType Directory -Path $desktop,$menu
@@ -74,7 +74,7 @@ try{Invoke-Package $repairOnly $root $desktop $menu $western}catch{$bad=$_.Excep
 Assert-That $bad 'repair identifies damaged game data'
 $null=Invoke-Package $full $root $desktop $menu $western
 Assert-That ((Get-FileHash -LiteralPath $data).Hash -eq $hash) 'full setup repairs damaged data'
-$old=Join-Path (Split-Path $root) '0.5.0'
+$old=Join-Path (Split-Path $root) '0.5.1'
 $null=New-Item -ItemType Directory -Path $old
 [IO.File]::WriteAllText((Join-Path $old 'player.txt'),'previous-player')
 [IO.File]::WriteAllText((Join-Path $old 'laguna.ini'),'older-settings')

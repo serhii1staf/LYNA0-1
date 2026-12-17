@@ -496,6 +496,13 @@ pub fn model(s: &Game, head: bool) -> Mesh {
                     }
                 }
             }
+            if s.riding && s.net.seat <= 0 {
+                let grip = helm_grip(s.rudder, d) - net::seat_position(0);
+                let center = if head { 1.382 } else { 1.685 };
+                let grip = grip / vec3(0.693, 0.763, 0.76) + y * center;
+                q += (grip - r) * 0.43;
+                r = grip;
+            }
             let (q, r) = play::arm(s, d, p, q, r, head);
             if d > 0. {
                 play::held(s, &mut g, r, -z)

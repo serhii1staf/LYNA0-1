@@ -359,22 +359,15 @@ pub fn hull(large: bool) -> Mesh {
                 );
             }
         }
-        let o = vec3(-0.709, 0.944, -0.057);
-        let up = vec3(0., 0.18, -0.076);
-        g.twig(o, vec3(-0.709, 0.821, -0.435), 0.066, 0.093, CHROME, 16, 12);
-        g.ring(o, Vec3::X * 0.195, up, 0.024, BLUE, 18);
-        for a in [0., PI, PI * 1.5] {
-            g.twig(
-                o,
-                o + Vec3::X * 0.183 * a.cos() + up * a.sin(),
-                0.026,
-                0.019,
-                CHROME,
-                16,
-                8,
-            )
-        }
-        g.oval(o, vec3(0.054, 0.054, 0.044), CHROME, 16, 14);
+        g.twig(
+            HELM_ORIGIN,
+            vec3(-0.709, 0.821, -0.435),
+            0.066,
+            0.093,
+            CHROME,
+            16,
+            12,
+        );
         for i in 0..4 {
             let p = vec3(-0.984 + i as f32 * 0.154, 0.893, -0.321);
             g.oval(p, vec3(0.072, 0.072, 0.021), CHROME, 16, 18);
@@ -452,6 +445,51 @@ pub fn hull(large: bool) -> Mesh {
                 }
             }
         }
+    }
+    g
+}
+const HELM_ORIGIN: Vec3 = vec3(-0.709, 0.944, -0.057);
+const RADIUS: f32 = 0.195;
+// Both hands and the instance use the same tilted wheel plane, in hull coordinates.
+pub fn helm_frame(rudder: f32) -> Mat4 {
+    Mat4::from_translation(HELM_ORIGIN)
+        * Mat4::from_rotation_x(-0.076_f32.atan2(0.18))
+        * Mat4::from_rotation_z(-rudder.clamp(-1., 1.) * 0.88)
+}
+pub fn helm_grip(rudder: f32, side: f32) -> Vec3 {
+    helm_frame(rudder).transform_point3(vec3(side * 0.19, 0.044, 0.012))
+}
+pub fn steering_wheel() -> Mesh {
+    let mut g = Mesh::default();
+    let up = Vec3::Y * RADIUS;
+    g.ring(Vec3::ZERO, Vec3::X * RADIUS, up, 0.024, BLUE, 18);
+    for a in [0., PI, PI * 1.5] {
+        let end = vec3(a.cos(), a.sin(), 0.) * 0.187;
+        g.twig(Vec3::ZERO, end, 0.027, 0.018, CHROME, 16, 10);
+        g.twig(
+            end * 0.28 + Vec3::Z * 0.024,
+            end * 0.82 + Vec3::Z * 0.019,
+            0.006,
+            0.004,
+            BLUE,
+            18,
+            7,
+        );
+    }
+    g.oval(Vec3::ZERO, vec3(0.056, 0.056, 0.046), CHROME, 16, 16);
+    g.oval(Vec3::Z * 0.034, vec3(0.042, 0.042, 0.016), BLUE, 18, 14);
+    // Amber alignment mark at twelve o'clock.
+    for i in -2..2 {
+        let edge = |j: i32| vec3((j as f32 * 0.068).sin(), (j as f32 * 0.068).cos(), 0.) * RADIUS;
+        g.twig(
+            edge(i),
+            edge(i + 1),
+            0.026,
+            0.026,
+            vec3(1., 0.56, 0.077),
+            18,
+            12,
+        );
     }
     g
 }
@@ -871,13 +909,18 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
         } else if ride {
             vessel(s)
                 .tr
-                .transform_point3(vec3(-0.709 + 0.16 * side, 1.052, -0.076))
+                .transform_point3(helm_grip(s.rudder, side) + Vec3::Z * 0.056)
         } else if swim {
             shoulder + f * (0.514 + 0.153 * swing) + right * side * (0.1 - 0.11 * swing)
                 - up * (0.18 + 0.117 * (s.step * 1.1).cos())
         } else {
             elbow + f * (0.225 - 0.205 * swing + s.stride * 0.055) + right * side * 0.023
                 - up * (0.253 - 0.109 * s.stride)
+        };
+        let elbow = if ride && s.net.seat <= 0 {
+            elbow + (hand - anchor + up * 0.55) * 0.25
+        } else {
+            elbow
         };
         let frame = Quat::from_rotation_y(-y);
         let (eq, hq) = play::arm(

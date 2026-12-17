@@ -71,6 +71,7 @@ struct Link {
     rx: Receiver<Snapshot>,
 }
 pub struct Session {
+    pub steer: [f32; 3],
     goals: [Vec4; 3],
     pub fleet: [Vec4; 3],
     pub slot: usize,
@@ -101,6 +102,7 @@ impl Default for Session {
         Self {
             name: String::new(),
             goals: harbor::FLEET,
+            steer: [0.; 3],
             fleet: harbor::FLEET,
             slot: 0,
             owner: false,
@@ -420,6 +422,15 @@ pub fn seat_position(i: i32) -> Vec3 {
     )
 }
 impl Game {
+    pub fn steering(&self, i: usize) -> f32 {
+        if self.net.joined && (i != self.net.slot || self.net.seat != 0) {
+            self.net.steer[i]
+        } else if i == self.net.slot {
+            self.rudder
+        } else {
+            0.
+        }
+    }
     pub fn multiplayer(&mut self, dt: f32) {
         self.net.flash = (self.net.flash - dt).max(0.);
         if !self.net.active() {
@@ -632,6 +643,19 @@ impl Game {
             return;
         }
         let alpha = 1. - (-dt * 16.).exp();
+        // Reconstruct the remote wheel from interpolated yaw, using the driver's turn rate.
+        for j in 0..3 {
+            let boat = self.ship_at(j);
+            let yaw = wrap(self.net.goals[j].z - boat.z) * alpha;
+            let rate = (0.21 + 0.98 * smooth(0.1, 6., boat.w.abs()))
+                * if boat.w < -0.2 { -1. } else { 1. };
+            let target = if j == self.net.slot && self.net.seat == 0 {
+                self.rudder
+            } else {
+                (yaw / (dt.max(0.001) * rate)).clamp(-1., 1.)
+            };
+            self.net.steer[j] += (target - self.net.steer[j]) * (1. - (-dt * 13.).exp());
+        }
         for j in 0..3 {
             if self.net.slot == j {
                 continue;
@@ -769,6 +793,8 @@ impl Actor {
             } else {
                 32
             }
+        } else if q.p.seat == 0 && dist < 144. {
+            24
         } else if seated && q.p.a <= 9 {
             215
         } else if dist > 35. * 35. {
@@ -797,7 +823,7 @@ impl Actor {
         g.play.wind = q.p.wind;
         g.hour = s.hour;
         g.ship = s.ship_at(q.p.slot);
-        g.rudder = if s.net.slot == q.p.slot { s.rudder } else { 0. };
+        g.rudder = s.steering(q.p.slot.min(2));
         g.eye = Vec3::ZERO;
         g.yaw = 0.;
         g.pitch = a[4];

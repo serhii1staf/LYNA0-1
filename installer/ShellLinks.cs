@@ -55,7 +55,7 @@ internal static class ShellLinks {
             link.SetWorkingDirectory(root);
             string icon=Path.Combine(root,"LagunaOcean.ico");
             link.SetIconLocation(File.Exists(icon)?icon:exe,0);
-            link.SetDescription("Лагуна V · 0.5.1 · Свободная палуба");
+            link.SetDescription("Лагуна V · 0.5.3 · Свободная палуба");
             link.SetShowCmd(1);
             ((IPersistFile)obj).Save(path,true);
         } finally {Marshal.FinalReleaseComObject(obj);}
@@ -77,7 +77,7 @@ internal static class ShellLinks {
                 if(replace) {
                     if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)continue;
                     var target=ReadTarget(path);
-                    if(!Same(target,exe)&&!Same(target,old))continue;
+                    if(!Same(target,exe)&&!Same(target,old)&&!Same(target,Path.Combine(Path.GetDirectoryName(root),"0.5.1","Laguna.exe")))continue;
                 }
                 tmp=Path.Combine(folder,"Laguna-"+Guid.NewGuid().ToString("N")+".lnk");
                 Write(tmp,root,exe);

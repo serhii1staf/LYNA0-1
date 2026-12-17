@@ -10,11 +10,11 @@ using System.Windows.Forms;
 
 [assembly:AssemblyTitle("Лагуна V · Установка и ярлык")]
 [assembly:AssemblyProduct("Лагуна")]
-[assembly:AssemblyVersion("0.5.2.0")]
+[assembly:AssemblyVersion("0.5.3.0")]
 
 internal static class Setup {
     static readonly Assembly App=typeof(Setup).Assembly;
-    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Laguna","0.5.1");
+    static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Laguna","0.5.3");
     static readonly string Exe=Path.Combine(Root,"Laguna.exe");
 #if REPAIR
     static readonly bool Repair=true;
@@ -52,8 +52,8 @@ internal static class Setup {
                 if(name=="Laguna.exe"||name.StartsWith("data/",StringComparison.Ordinal))count++;
                 else if(Repair)continue;
                 if(File.Exists(path)&&Digest(path)==digest)continue;
-                if(Repair)throw new InvalidDataException("Файл "+name+" отсутствует или отличается от версии 0.5.1.\nСкачайте полный установщик Laguna52-Setup.exe.");
-                using(var input=name=="LagunaOcean.ico"?App.GetManifestResourceStream("icon"):zip.GetEntry("Laguna51/"+name).Open())
+                if(Repair)throw new InvalidDataException("Файл "+name+" отсутствует или отличается от версии 0.5.3.\nСкачайте полный установщик Laguna53-Setup.exe.");
+                using(var input=name=="LagunaOcean.ico"?App.GetManifestResourceStream("icon"):zip.GetEntry("Laguna53/"+name).Open())
                     Put(input,path,digest);
             }
             if(count<2 || !File.Exists(Path.Combine(root,"Laguna.exe")))throw new InvalidDataException("Не найдены файлы игры.");
@@ -61,13 +61,14 @@ internal static class Setup {
     }
     static string Profile(string root) {
         if(Repair)return "";
-        var previous=Path.Combine(Path.GetDirectoryName(root),"0.5.0");
+
         string failed="";
         foreach (var file in new[]{"player.txt","laguna.ini"}) {
-            var from=Path.Combine(previous,file);
+            var from=Path.Combine(Path.GetDirectoryName(root),"0.5.1",file);
+            if(!File.Exists(from))from=Path.Combine(Path.GetDirectoryName(root),"0.5.0",file);
             var to=Path.Combine(root,file);
             try{if(!File.Exists(to)&&File.Exists(from))File.Copy(from,to,false);}
-            catch(Exception){failed+="\nНе удалось перенести "+file+" из 0.5.0.";}
+            catch(Exception){failed+="\nНе удалось перенести "+file+" из предыдущей версии.";}
         }
         return failed;
     }
@@ -102,7 +103,7 @@ internal static class Setup {
             if(quiet){Run();return 0;}
             Application.EnableVisualStyles();
             using(var f=new Form()){
-                f.Text=Repair?"Лагуна V · Восстановление ярлыка":"Лагуна V · Установка 0.5.2";
+                f.Text=Repair?"Лагуна V · Восстановление ярлыка":"Лагуна V · Установка 0.5.3";
                 f.Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 f.ClientSize=new Size(560,333);
                 f.FormBorderStyle=FormBorderStyle.FixedDialog;
@@ -113,7 +114,7 @@ internal static class Setup {
                 var title=new Label{Text="Лагуна V",Bounds=new Rectangle(108,20,400,61),Font=new Font("Segoe UI Semibold",27),ForeColor=Color.White};
                 f.Controls.Add(title);
                 f.Controls.Add(new PictureBox{Image=f.Icon.ToBitmap(),Bounds=new Rectangle(32,22,58,58),SizeMode=PictureBoxSizeMode.Zoom});
-                var headline=new Label{Text=Repair?"Восстановление ярлыка игры 0.5.1":"Установка игры 0.5.1 для текущего пользователя",Bounds=new Rectangle(30,99,505,31),ForeColor=Color.White};
+                var headline=new Label{Text=Repair?"Восстановление ярлыка игры 0.5.3":"Установка игры 0.5.3 для текущего пользователя",Bounds=new Rectangle(30,99,505,31),ForeColor=Color.White};
                 var hint=new Label{Text=Repair?"Проверим файлы игры и добавим ярлык на рабочий стол или в меню «Пуск».":"Если рабочий стол недоступен, ярлык появится в меню «Пуск». Играть можно и без ярлыка.",Bounds=new Rectangle(30,132,505,77),ForeColor=Color.FromArgb(169,206,211)};
                 var location=new Label{Text=Root,Bounds=new Rectangle(30,209,505,51),Font=new Font("Segoe UI",9),ForeColor=Color.FromArgb(146,183,193),AutoEllipsis=true};
                 var button=new Button{Text=Repair?"Восстановить ярлык":"Установить и играть",Bounds=new Rectangle(32,264,496,45),BackColor=Color.FromArgb(104,230,203),ForeColor=f.BackColor,FlatStyle=FlatStyle.Flat,Font=new Font("Segoe UI Semibold",12)};
