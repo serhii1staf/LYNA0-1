@@ -2,7 +2,7 @@ use super::*;
 use fontdue::{Font, FontSettings};
 use std::sync::OnceLock;
 const TABS: [&str; 5] = ["Маршрут", "Видео", "Игра", "Герой", "Сеть"];
-const N: [usize; 5] = [9, 10, 7, 12, 5];
+const N: [usize; 7] = [10, 10, 7, 12, 5, 6, 5];
 const CYAN: [u8; 4] = [114, 230, 207, 255];
 const SNOW: [u8; 4] = [245, 250, 251, 255];
 const MUTE: [u8; 4] = [166, 190, 196, 255];
@@ -241,7 +241,7 @@ impl Game {
         if (108.0..171.).contains(&dy) {
             return Some(100 + ((dx - 30.) / 116.8) as i32);
         }
-        let rh = [44., 40., 56., 33., 56.][self.page];
+        let rh = [40., 40., 56., 33., 56., 58., 63.][self.page];
         if !(191.0..(191. + N[self.page] as f32 * rh)).contains(&dy) {
             return None;
         }
@@ -274,7 +274,19 @@ impl Game {
                     self.net.edit(1)
                 }
             }
-            (0, 8) => {
+            (0, 8) => self.switch(6),
+            (5, _) => self.admin_action(d),
+            (6, 0..=2) => {
+                let i = self.selected;
+                self.set_pause(false);
+                self.embark(i)
+            }
+            (6, 3) => {
+                self.pier();
+                self.set_pause(false)
+            }
+            (6, 4) => self.set_pause(false),
+            (0, 9) => {
                 self.save();
                 window::quit()
             }
@@ -391,6 +403,9 @@ impl Game {
         self.play.wheel = false;
         self.play.act = 0;
         self.stop_gesture();
+        self.helm.fly = false;
+        self.helm.orbit = false;
+        self.helm.gate = 0;
         self.play.planted = false;
         self.play.buffer = 0.;
         self.play.grace = 0.;
@@ -402,6 +417,8 @@ impl Game {
         self.pitch = g.pitch;
         self.yaw = g.yaw;
         if !self.net.joined {
+            self.net.fleet = harbor::FLEET;
+            self.net.slot = 0;
             self.ship = g.ship
         } else if self.riding {
             self.net.leaving = true;
@@ -465,8 +482,16 @@ impl Game {
             K::Down | K::S => self.selected = (self.selected + 1) % n,
             K::Q => self.switch((self.page + 4) % 5),
             K::Tab | K::E => self.switch((self.page + 1) % 5),
-            K::Left | K::A if self.page == 1 || self.page == 2 => self.action(-1),
-            K::Right | K::D if self.page == 1 || self.page == 2 => self.action(1),
+            K::Left | K::A
+                if self.page == 1 || self.page == 2 || (self.page == 5 && self.selected < 3) =>
+            {
+                self.action(-1)
+            }
+            K::Right | K::D
+                if self.page == 1 || self.page == 2 || (self.page == 5 && self.selected < 3) =>
+            {
+                self.action(1)
+            }
             K::Enter | K::Space => self.action(1),
             _ => (),
         }
@@ -490,6 +515,7 @@ impl Game {
             self.cine as u8 as f32,
             self.heat,
             self.color,
+            self.helm.fps as u8 as f32,
         ];
         let _ = std::fs::write("laguna.ini", options.map(|v| v.to_string()).join(" "));
     }
@@ -510,6 +536,9 @@ impl Game {
                 self.gamma = vals[6].clamp(0.6, 1.45);
                 self.hour = vals[7].rem_euclid(24.);
                 self.speed = vals[8].clamp(0., 3.);
+                if vals.len() > 17 {
+                    self.helm.fps = vals[17] > 0.
+                }
                 if vals.len() >= 17 {
                     self.cine = vals[14] > 0.;
                     self.heat = vals[15].clamp(-1., 1.);
@@ -526,6 +555,11 @@ impl Game {
         }
     }
     pub unsafe fn menu(&mut self, id: u32, w: i32, h: i32) {
+        let (w, h) = if !self.pause && !self.play.wheel && !self.net.board && w > 1440 {
+            (1440, 1440 * h / w)
+        } else {
+            (w, h)
+        };
         let (x, y, k) = geometry(w, h);
         let mut a = Canvas {
             v: vec![0; (w * h * 4) as usize],
@@ -559,7 +593,11 @@ impl Game {
                 61,
                 16.,
                 CYAN,
-                "А Р Х И П Е Л А Г     /     IV",
+                match self.page {
+                    5 => "В Л А Д Е Л Е Ц    /    P",
+                    6 => "П Р И С Т А Н Ь    /    F8",
+                    _ => "А Р Х И П Е Л А Г     /     V",
+                },
                 true,
                 true,
             );
@@ -584,6 +622,7 @@ impl Game {
                     ("Деревня Тала", "F5".into()),
                     ("Мишени на воде", "F7".into()),
                     ("Играть онлайн", "F6".into()),
+                    ("Пристань и гонка", "F8".into()),
                     ("Выйти из игры", "".into()),
                 ],
                 1 => vec![
@@ -675,6 +714,72 @@ impl Game {
                     ),
                     ("Вернуться в игру", "Esc".into()),
                 ],
+                5 => vec![
+                    (
+                        "Скорость",
+                        ["× 1", "× 1,5", "× 2", "× 3"][self.helm.speed].into(),
+                    ),
+                    (
+                        "Полёт",
+                        if self.riding {
+                            "Выйдите на берег".into()
+                        } else {
+                            yn(self.helm.fly)
+                        },
+                    ),
+                    (
+                        "Выбрать игрока",
+                        self.net
+                            .others
+                            .iter()
+                            .find(|v| v.p.id == self.helm.target)
+                            .map_or_else(
+                                || {
+                                    if !self.net.joined {
+                                        "F6   Сеть".into()
+                                    } else {
+                                        "Нет выбора".into()
+                                    }
+                                },
+                                |v| v.p.name.clone(),
+                            ),
+                    ),
+                    (
+                        "Телепортировать ко мне",
+                        if self.riding {
+                            "Сначала выйдите".into()
+                        } else if self.net.owner && !self.helm.target.is_empty() {
+                            "Enter".into()
+                        } else {
+                            "—".into()
+                        },
+                    ),
+                    ("Сбросить скорость и полёт", "".into()),
+                    ("Вернуться в игру", "P".into()),
+                ],
+                6 => {
+                    let boat = |i: usize| {
+                        let count = self
+                            .net
+                            .others
+                            .iter()
+                            .filter(|q| q.p.seat >= 0 && q.p.slot == i)
+                            .count()
+                            + usize::from(self.riding && self.net.slot == i);
+                        let dist = self.eye.xz().distance(self.ship_at(i).xy());
+                        (
+                            harbor::NAMES[i],
+                            format!("{:0.0} м     ·     {} / 4", dist, count),
+                        )
+                    };
+                    vec![
+                        boat(0),
+                        boat(1),
+                        boat(2),
+                        ("На причал", "Пешком".into()),
+                        ("Вернуться в игру", "F8".into()),
+                    ]
+                }
                 _ => [
                     "Губка Боб",
                     "Патрик",
@@ -707,7 +812,7 @@ impl Game {
                 .collect(),
             };
             for (i, (title, value)) in rows.iter().enumerate() {
-                let h = [44, 40, 56, 33, 56][self.page];
+                let h = [40, 40, 56, 33, 56, 58, 63][self.page];
                 let y = 191 + i as i32 * h;
                 let base = y + h / 2 + 7;
                 let sel = self.selected == i;
@@ -719,13 +824,17 @@ impl Game {
                 a.text(
                     47,
                     base,
-                    if self.page == 3 { 19. } else { 22. },
+                    if self.page == 3 || self.page == 5 {
+                        19.
+                    } else {
+                        22.
+                    },
                     c,
                     title,
                     sel,
                     false,
                 );
-                if self.page == 1 || self.page == 2 {
+                if self.page == 1 || self.page == 2 || (self.page == 5 && i < 3) {
                     a.text(424, base, 26., MUTE, "‹", false, false);
                     a.text(596, base, 26., MUTE, "›", false, false);
                     a.text(
@@ -749,6 +858,35 @@ impl Game {
                     )
                 }
             }
+            if self.page == 6 {
+                a.text(
+                    44,
+                    540,
+                    18.,
+                    CYAN,
+                    "Спринт   ·   7 ворот между буями",
+                    true,
+                    false,
+                );
+                a.text(
+                    44,
+                    573,
+                    17.,
+                    MUTE,
+                    "Стартуйте у золотых флажков. Водитель задаёт курс.",
+                    false,
+                    false,
+                );
+                a.text(
+                    44,
+                    603,
+                    17.,
+                    MUTE,
+                    "На каждый катер помещаются четыре человека.",
+                    false,
+                    false,
+                );
+            }
             if self.page == 4 {
                 for (j, line) in [
                     "Введите имя и нажмите Enter. Подбор найдёт сервер.",
@@ -762,9 +900,18 @@ impl Game {
                 }
             }
             let info = match self.page {
+                5 => (
+                    "Личный ключ   ·   Владелец",
+                    "Пробел   Вверх      Ctrl   Вниз      Shift   Ускорение",
+                ),
+                6 => (
+                    "E   Выйти из катера     V   Камера     B   Свободный обзор",
+                    "Разгоняйтесь на W, поворачивайте A и D.",
+                ),
+
                 4 => (
-                    "До 15 игроков   ·   В катере четыре места",
-                    "Видны имя, герой, положение и задержка связи.",
+                    "До 15 игроков    ·    F8   Выбрать катер",
+                    "F9    Показывать FPS      ·      Tab    Табло",
                 ),
                 1 => {
                     if self.quality == 4 || self.scale > 1.2 {
@@ -922,6 +1069,84 @@ impl Game {
                 );
             }
         }
+        if !self.pause && !self.net.board && !self.play.wheel && self.talk < 0 {
+            a.k = k.min(w as f32 / 790.);
+            if self.helm.fps || self.helm.fly {
+                a.x = w - (157. * a.k) as i32;
+                a.y = (24. * a.k) as i32;
+                a.rect(0, 0, 134, 39, bg);
+                let msg = if self.helm.measured > 0. {
+                    format!("{:0.0} FPS", self.helm.measured)
+                } else if self.helm.fps {
+                    "FPS  ···".into()
+                } else {
+                    "ПОЛЁТ".into()
+                };
+                a.center(
+                    67,
+                    26,
+                    18.,
+                    CYAN,
+                    if self.helm.fps { &msg } else { "ПОЛЁТ" },
+                    true,
+                )
+            }
+            if self.riding && self.play.act == 0 {
+                let slot = self.net.slot;
+                let gate = self.helm.gate;
+                let delta = harbor::ROUTE[gate] - self.ship.xy();
+                let df = delta.normalize_or_zero().dot(forward(self.ship.z).xz());
+                let side = delta.dot(vec2(self.ship.z.cos(), self.ship.z.sin()));
+                let arrow = if df < -0.35 {
+                    "Разворот"
+                } else if df > 0.966 {
+                    "Прямо"
+                } else if side > 0. {
+                    "Вправо"
+                } else {
+                    "Влево"
+                };
+                let elapsed = if gate > 0 {
+                    format!("{:0.1} с", (self.time - self.helm.start).max(0.))
+                } else if self.helm.best > 0 {
+                    format!("Лучшее   {:0.2} с", self.helm.best as f32 * 0.001)
+                } else {
+                    "Старт".into()
+                };
+                a.x = (w as f32 * 0.028) as i32;
+                a.y = h - (102. * a.k) as i32;
+                a.rect(0, 0, 427, 73, bg);
+                a.rect(0, 0, 4, 73, gold);
+                a.text(
+                    20,
+                    28,
+                    18.,
+                    SNOW,
+                    &format!(
+                        "{}  ·  {:0.0} км/ч    ·    {}",
+                        harbor::NAMES[slot],
+                        self.ship.w.abs() * 3.6,
+                        elapsed
+                    ),
+                    true,
+                    false,
+                );
+                a.text(
+                    20,
+                    55,
+                    17.,
+                    CYAN,
+                    &format!(
+                        "Ворота  {} / 7     {}  {:0.0} м     ·    F8  Порт",
+                        gate + 1,
+                        arrow,
+                        delta.length()
+                    ),
+                    false,
+                    false,
+                );
+            }
+        }
         if self.play.wheel && !self.pause {
             a.k = (h as f32 / 676.).min(w as f32 / 600.).min(1.65);
             a.x = w / 2;
@@ -1053,13 +1278,43 @@ impl Game {
                     y + 44,
                     15.,
                     MUTE,
-                    &format!("{hero}{role}"),
+                    &format!(
+                        "{hero}{role}{}",
+                        if seat >= 0 {
+                            format!(
+                                "  {}",
+                                1 + if j == 0 {
+                                    self.net.slot
+                                } else {
+                                    self.net.others[j - 1].p.slot
+                                }
+                            )
+                        } else {
+                            String::new()
+                        }
+                    ),
                     false,
                     false,
                 );
+                let best = if j == 0 {
+                    self.helm.best
+                } else {
+                    self.net.others[j - 1].p.best
+                };
+                if best > 0 {
+                    a.text(
+                        x + 401,
+                        y + 44,
+                        14.,
+                        MUTE,
+                        &format!("{:0.2} с", best as f32 * 0.001),
+                        false,
+                        true,
+                    )
+                }
                 a.text(
                     x + 401,
-                    y + 34,
+                    y + if best > 0 { 23 } else { 34 },
                     17.,
                     gold,
                     &format!("{score} очк."),

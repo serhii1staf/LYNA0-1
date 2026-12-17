@@ -151,6 +151,20 @@ pub fn palm(id: i32, l: usize) -> Mesh {
         (stem(t) + n * rad, n, Vec3::splat(0.64 + 0.21 * t))
     });
     let top = stem(1.);
+    if l == 0 {
+        // Scars from old leaf bases spiral up the upper trunk.
+        for k in 0..11 {
+            let t = 0.814 + k as f32 * 0.016;
+            let dir = vec3((k as f32 * 2.397).sin(), 0., (k as f32 * 2.397).cos());
+            let side = dir.cross(Vec3::Y);
+            g.surface(5, 4, 12, vec3(0.377, 0.274, 0.149), |u, v| {
+                stem(t)
+                    + dir * (0.078 + 0.092 * v + 0.113 * v * v)
+                    + side * ((u - 0.5) * (0.243 - 0.125 * v))
+                    + Vec3::Y * (v * 0.26 - 0.069 * (2. * u - 1.).abs())
+            })
+        }
+    }
     let count = [26, 24, 19, 15][l];
     for i in 0..count {
         let t = i as f32 / 26.;
@@ -161,7 +175,7 @@ pub fn palm(id: i32, l: usize) -> Mesh {
         let rise = r.r(0.23, 0.62) + t * 1.28;
         let droop = r.r(0.91, 1.2);
         let twist = r.r(-0.24, 0.24);
-        let width = r.r(0.71, 1.05);
+        let width = r.r(0.633, 0.926);
         let c = if t < 0.09 {
             vec3(0.68, 0.45, 0.22)
         } else {
@@ -172,14 +186,18 @@ pub fn palm(id: i32, l: usize) -> Mesh {
                 + Vec3::Y * (len * (rise * s - droop * s * s) + 0.48 * t)
                 + side * (s * s * twist * len)
         };
-        g.grid([7, 2, 2, 1][l], [19, 8, 4, 3][l], 11, |u, s| {
+        g.grid([8, 4, 2, 1][l], [20, 9, 4, 3][l], 11, |u, s| {
             let w = u * 2. - 1.;
             let slope = (curve(s + 0.01) - curve(s - 0.01)).normalize();
             let up = side.cross(slope).normalize();
-            let pos = curve(s) + side * w * width
+            let fold = (s * 42. + a).sin() * 0.047 * w.abs();
+            let pos = curve(s)
+                + side * w * width * (0.76 + 0.24 * (PI * s).sin())
+                + dir * w.abs() * 0.14
+                - Vec3::Y * fold
                 - Vec3::Y
                     * (w.abs() * (0.49 - 0.25 * t) + w * twist + (s * 29. + a).sin() * 0.043 * w);
-            let n = (up + side * (w * 0.88 + twist)).normalize();
+            let n = (up + side * (w * 0.986 + twist) + dir * fold * 2.3).normalize();
             (pos, n, c * (0.44 + 0.52 * s.sqrt()))
         });
         let coconut = r.r(0.07, 0.36);

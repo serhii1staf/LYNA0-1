@@ -1,6 +1,6 @@
 layout(std140,binding=0) uniform Globals{
  mat4 vp,light,invVP,mirror;
- vec4 eyeTime,sunDay,screenPass,ship,travel,settings,grade; vec4 tracks[24],trail[24];
+ vec4 eyeTime,sunDay,screenPass,ship,travel,settings,grade; vec4 tracks[24],trail[24];vec4 fleet[3];
 };
 #define cam eyeTime.xyz
 #define T eyeTime.w

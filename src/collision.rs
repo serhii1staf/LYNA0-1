@@ -145,7 +145,7 @@ impl Field {
             .map(|i| &self.solids[*i])
     }
     pub fn surface(&self, p: Vec3, r: f32, h: f32) -> f32 {
-        let mut top = ground(p);
+        let mut top = ground(p).max(harbor::deck(p, r).unwrap_or(-90.));
         for s in self.near(p) {
             match *s {
                 Solid::Disc(c, rad, dy) => {

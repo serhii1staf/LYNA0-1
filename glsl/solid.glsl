@@ -70,13 +70,20 @@ void main(){
  }
  albedo*=tex.rgb;
  if(id==11){
- float leaf=uv.y*41.+abs(uv.x-.5)*5.;
- n=normalize(n+vec3(.084,.057,.133)*sin(leaf*6.283));
+ float reach=abs(uv.x-.5)*2.;
+ float leaf=uv.y*39.-reach*3.7;
+ float detail=1.-smoothstep(.15,.52,fwidth(leaf));
+ float blade=sin(leaf*6.283);
+ albedo*=1.+detail*(.089*blade+.044*sin(leaf*24.12)-.132*smoothstep(.73,1.,blade))+.22*exp(-reach*68.);
+ n=normalize(n+vec3(.113,.083,.145)*blade*detail);
  albedo*=vec3(1.07,.92,.89)*(.97+.092*cos(leaf*2.2));rough=.51;
  }
  if(id==2){
  vec2 bark=vec2(uv.x*.218,uv.y*.39);
  float grain=texture(noiseTex,bark*vec2(2.,.23)).a;
+ float fiber=texture(noiseTex,vec2(uv.x*2.1,uv.y*.46)).a;
+ albedo*=.854+.291*fiber;
+ n=perturb(n,st,vec2(.13*(fiber-.5),.077*(grain-.5)));
  float ring=uv.y*51.+.057*sin(uv.x*31.4)+grain*.69;
  float scar=1.-smoothstep(.024,.127,abs(fract(ring)-.5));
  float luma=dot(albedo,vec3(.29,.55,.16));
@@ -166,6 +173,18 @@ void main(){
  n=perturb(n,uv,vec2((grain-.5)*.37,(fibres.b-.5)*.13));
  rough=.79;
  }
+ if(id==43){
+    vec2 flower=vec2(fract(uv.x*7.)-.5,(uv.y-.57-.074*cos(uv.x*18.8496))*.814);
+    float l=length(flower)-.188-.058*cos(4.*atan(flower.y,flower.x)+uv.x*6.28318);
+    albedo=mix(vec3(.648,.367,.857),albedo,smoothstep(-.009,.009,l));
+    albedo*=.966+.073*texture(noiseTex,uv*vec2(12.,1.)).a;
+ }
+ if(id==42){
+ vec4 sponge=texture(noiseTex,uv*1.93);
+ float cells=smoothstep(.53,.79,sponge.a);
+ albedo*=1.025-.165*cells;
+ n=perturb(n,uv,.162*(sponge.xy-.5));
+ }
  if(id==40){rough=.38;albedo*=mix(vec3(.73,.82,.95),vec3(1.),smoothstep(-.85,.45,n.y));}
  vec3 alb=albedo*albedo;
  float oc=pass==1?1.:visibility(P,n);
@@ -188,7 +207,7 @@ void main(){
  if(leaf)color+=alb*vec3(.98,1.,.54)*pow(max(0.,dot(-v,sun)),3.)*oc*day;
  vec3 h=normalize(sun+v);
  float r=max(.035,rough*rough),d=sq(r)/(PI*sq(max(.0001,1.+sq(max(0.,dot(n,h)))*(sq(r)-1.))));
- if(id==38){
+ if(id==38||id==42){
  float rim=pow(1.-sat(dot(n,v)),3.);
  color=mix(color,alb*(.46+.54*lit)*(.51+.49*strength()),.24);
  float wrapLight=sat((nl+.48)/1.48);

@@ -16,6 +16,7 @@ struct Globals {
     grade: Vec4,
     tracks: [Vec4; 24],
     trail: [Vec4; 24],
+    fleet: [Vec4; 3],
 }
 struct Batch {
     lod: Vec<Gpu>,
@@ -47,6 +48,10 @@ pub struct Renderer {
     pub dynamic: Gpu,
     pub items: Gpu,
     pub glass: Gpu,
+    pier: Gpu,
+    boats: usize,
+    extras: gpu::Gpu,
+    near_boats: usize,
     pub actor: Gpu,
     pub peers: [net::Actor; 14],
     pub parts: [Gpu; 3],
@@ -171,6 +176,10 @@ impl Renderer {
             items: Gpu::new(&Mesh::default()),
             dynamic: Gpu::new(&Mesh::default()),
             glass: Gpu::new(&glass()),
+            pier: Gpu::new(&mesh::with_lod(true, harbor::pier_model)),
+            boats: 0,
+            extras: Gpu::new(&mesh::with_lod(true, || hull(true))),
+            near_boats: 0,
             actor: Gpu::new(&Mesh::default()),
             peers: std::array::from_fn(|_| net::Actor::new()),
             parts: [
@@ -314,10 +323,18 @@ impl Renderer {
             self.dynamic.draw(1);
         }
         self.items.draw(1);
-        self.parts[0].draw(1);
+        if in_view(g.vp, vec3(2., 0., -12.), 12.) {
+            self.pier.draw(1)
+        }
+        if pass == 0 {
+            self.parts[0].draw(self.near_boats);
+            self.extras.draw(self.boats - self.near_boats)
+        } else {
+            self.extras.draw(self.boats)
+        }
         self.parts[1].draw(1);
         for a in &self.peers {
-            a.draw()
+            a.draw(g.vp)
         }
         if pass == 0 && g.travel.z > 0. {
             self.actor.draw(1)
@@ -369,8 +386,30 @@ impl Renderer {
         }
         self.items.upload(&play::objects(s));
         self.dynamic.upload(&details::activity(s));
-        self.glass.set(&[vessel(s)]);
-        self.parts[0].set(&[vessel(s)]);
+        let mut boats = [Ins::at(Vec3::ZERO); 3];
+        self.boats = 0;
+        for i in 0..3 {
+            let mut b = s.vessel_at(i);
+            if i != s.net.slot && b.pos().distance_squared(s.eye) > 245. * 245. {
+                continue;
+            }
+            b.color.w = 1. + i as f32;
+            boats[self.boats] = b;
+            self.boats += 1;
+        }
+        self.glass.set(&boats[..self.boats]);
+        boats[..self.boats].sort_by(|a, b| {
+            a.pos()
+                .distance_squared(s.eye)
+                .total_cmp(&b.pos().distance_squared(s.eye))
+        });
+        self.near_boats = boats[..self.boats]
+            .iter()
+            .take_while(|o| o.pos().distance_squared(s.eye) < 12. * 12.)
+            .count()
+            .min(1);
+        self.parts[0].set(&boats[..self.near_boats]);
+        self.extras.set(&boats[..self.boats]);
         self.parts[1].set(&[skiff(s)]);
         for (idx, a) in self.peers.iter_mut().enumerate() {
             a.update(s, s.net.others.get(idx))
@@ -383,7 +422,7 @@ impl Renderer {
                 body(s, false)
             });
         }
-        self.parts[2].upload(&body(s, true));
+        self.parts[2].upload(&mesh::with_lod(!outside && !preview, || body(s, true)));
         let mut dir = if preview {
             vec3(-1., -0.048, 0.).normalize()
         } else {
@@ -421,6 +460,7 @@ impl Renderer {
             grade: vec4(if s.cine { 1. } else { 0. }, s.color, s.heat, 0.),
             tracks: s.tracks,
             trail: s.trail,
+            fleet: std::array::from_fn(|i| s.ship_at(i)),
             vp,
             inv: vp.inverse(),
             mirror,
@@ -494,6 +534,9 @@ impl Renderer {
         }
         bind(6, self.mirror.c);
         self.opaque.start();
+        if self.near_boats > 0 && self.boats > 1 {
+            self.extras.set(&boats[self.near_boats..self.boats]);
+        }
         self.draw_world(&g, 0, eye);
         self.quad(self.sky);
         self.frame.start();
@@ -518,7 +561,7 @@ impl Renderer {
         gl::Enable(gl::BLEND);
         gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
         gl::DepthMask(gl::FALSE);
-        self.glass.draw(1);
+        self.glass.draw(self.boats);
         gl::DepthMask(gl::TRUE);
         gl::Disable(gl::BLEND);
         gl::BindFramebuffer(gl::FRAMEBUFFER, 0);

@@ -25,69 +25,9 @@ fn curve(g: &mut Mesh, c: Vec3, r: f32, k: usize, f: impl Fn(f32) -> Vec3) {
         )
     }
 }
+include!("faces.rs");
 fn eye(g: &mut Mesh, p: Vec3, r: f32, col: Vec3) {
-    g.oval(p, vec3(r, r * 1.127, r * 0.545), W, 40, 24);
-    if col == BLUE {
-        g.oval(
-            p - Vec3::Z * r * 0.487,
-            vec3(0.504, 0.535, 0.091) * r,
-            vec3(0.024, 0.154, 0.25),
-            40,
-            22,
-        );
-    }
-    oval(
-        g,
-        p - Vec3::Z * r * 0.507,
-        vec3(0.455, 0.49, 0.092) * r,
-        col,
-    );
-    oval(
-        g,
-        p - Vec3::Z * r * 0.586,
-        vec3(0.295, 0.34, 0.062) * r,
-        INK,
-    );
-    oval(
-        g,
-        p + vec3(0.108, 0.154, -0.65) * r,
-        Vec3::splat(r * 0.112),
-        W,
-    );
-    oval(
-        g,
-        p + vec3(-0.127, -0.083, -0.647) * r,
-        Vec3::splat(0.05 * r),
-        W,
-    )
-}
-fn smile(g: &mut Mesh, p: Vec3, w: f32, h: f32, teeth: bool) {
-    let f = |s: f32, t: f32| {
-        let x = 2. * s - 1.;
-        p + vec3(
-            x * w,
-            -(1. - x * x) * h * (0.21 + 0.79 * t),
-            0.068 * x * x - 0.015 * (1. - t),
-        )
-    };
-    g.surface(22, 4, M, vec3(0.325, 0.044, 0.091), f);
-    curve(g, INK, 0.012, 16, |a| f(a, 0.));
-    oval(
-        g,
-        p + vec3(0., -h * 0.795, -0.012),
-        vec3(w * 0.485, h * 0.174, 0.016),
-        TONGUE,
-    );
-    if teeth {
-        for d in [-1., 1.] {
-            g.pad(
-                p + vec3(0.053 * d, -h * 0.34, -0.029),
-                vec3(0.045, h * 0.18, 0.029),
-                W,
-                M,
-            )
-        }
-    }
+    lens(g, p, vec3(r, r * 1.12, r * 0.55), col)
 }
 fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
     let x = Vec3::X;
@@ -96,14 +36,7 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
     let pair = [-1., 1.];
     match id {
         5 => {
-            let start = g.v.len();
-            g.pad(vec3(0., 1.308, 0.), vec3(0.516, 0.489, 0.284), c, M);
-            for v in &mut g.v[start..] {
-                let (x, y, z) = (v[0], v[1], v[2]);
-                v[0] += 0.014 * (y * 33. + z * 10.).sin();
-                v[1] += 0.015 * (x * 32. + z * 7.).cos();
-                v[2] += 0.007 * (x * 21. + y * 14.).sin()
-            }
+            sponge_shell(g, c);
             let brown = vec3(0.577, 0.324, 0.155);
             g.pad(y * 0.613, vec3(0.482, 0.118, 0.255), brown, M);
             g.pad(y * 0.775, vec3(0.484, 0.08, 0.261), W, M);
@@ -141,45 +74,15 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 for e in [inner, outer] {
                     line(g, e, tip, 0.0038, 0.0038, vec3(0.54, 0.56, 0.595))
                 }
-                for (u, v, r) in [
-                    (0.411, 1.654, 0.058),
-                    (0.449, 1.485, 0.028),
-                    (0.429, 1.004, 0.054),
-                    (0.348, 0.923, 0.024),
-                    (0.043, 1.707, 0.023),
-                ] {
-                    oval(
-                        g,
-                        vec3(u * d, v, -0.278),
-                        vec3(r, r * 1.24, 0.015),
-                        vec3(0.795, 0.591, 0.06),
-                    )
-                }
-                for i in 0..18 {
-                    let a = i as f32 * 5.74;
-                    let r = 0.04 + 0.019 * a.sin();
-                    let v = 0.947 + ((i * 13) % 17) as f32 * 0.045;
-                    let u = (a * 3.7).sin() * 0.167;
-                    oval(
-                        g,
-                        vec3(0.506 * d, v, u),
-                        vec3(0.023, r * 1.19, r),
-                        vec3(0.834, 0.646, 0.07),
-                    );
-                    oval(
-                        g,
-                        vec3(u * 2.45, v, 0.278),
-                        vec3(r, r * 1.23, 0.012),
-                        vec3(0.873, 0.688, 0.061),
-                    )
-                }
-                let p = vec3(0.167 * d, 1.444, -0.293);
+                let p = vec3(0.161 * d, 1.446, -0.268);
                 for i in -1..=1 {
                     let b = i as f32 * 0.62;
                     let a = vec3(b.sin(), b.cos(), 0.);
-                    line(g, p + a * 0.159, p + a * 0.266, 0.012, 0.011, INK)
+                    let tip = p + a * 0.263 - z * 0.018;
+                    line(g, p + a * 0.161 - z * 0.018, tip, 0.012, 0.01, INK);
+                    oval(g, tip, Vec3::splat(0.01), INK)
                 }
-                eye(g, p, 0.179, BLUE);
+                lens(g, p, vec3(0.161, 0.173, 0.102), BLUE);
                 oval(
                     g,
                     vec3(0.306 * d, 1.249, -0.307),
@@ -199,7 +102,11 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                     )
                 }
             }
-            smile(g, vec3(0., 1.216, -0.37), 0.303, 0.265, true);
+            mouth(g, 1.209, 0.283, 0.256, |_, _| -0.287, true);
+            curve(g, vec3(0.95, 0.435, 0.086), 0.007, 22, |u| {
+                let x = (u - 0.5) * 0.314;
+                vec3(x, 0.927 + 1.34 * x * x, -0.288)
+            });
             line(
                 g,
                 vec3(0., 1.267, -0.317),
@@ -210,72 +117,7 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
             );
             oval(g, vec3(0., 1.298, -0.517), Vec3::splat(0.058), c)
         }
-        6 => {
-            g.surface(44, 36, M, c, |a, b| {
-                let u = a * TAU;
-                let r = 0.087 + 0.464 * (1. - b).powf(1.44);
-                vec3(
-                    r * u.cos() + 0.065 * b * b,
-                    0.699 + 1.18 * b,
-                    r * 0.78 * u.sin(),
-                )
-            });
-            oval(g, vec3(0.065, 1.874, 0.), vec3(0.088, 0.099, 0.069), c);
-            oval(g, y * 0.846, vec3(0.523, 0.467, 0.406), c);
-            let lime = vec3(0.719, 0.897, 0.198);
-            oval(g, y * 0.526, vec3(0.551, 0.283, 0.429), lime);
-            g.ring(
-                y * 0.659,
-                x * 0.516,
-                z * 0.408,
-                0.023,
-                vec3(0.428, 0.54, 0.129),
-                M,
-            );
-            for i in 0..7 {
-                let a = i as f32 * TAU / 7.;
-                for j in 0..4 {
-                    let b = j as f32 * PI * 0.5;
-                    let k = a + 0.085 * b.cos();
-                    oval(
-                        g,
-                        vec3(k.cos() * 0.538, 0.50 + 0.052 * b.sin(), k.sin() * 0.426),
-                        vec3(0.05, 0.061, 0.032),
-                        vec3(0.661, 0.36, 0.88),
-                    )
-                }
-            }
-            for d in pair {
-                eye(g, vec3(0.107 * d, 1.429, -0.184), 0.115, INK);
-                line(
-                    g,
-                    vec3(0.067 * d, 1.605, -0.158),
-                    vec3(0.183 * d, 1.572, -0.143),
-                    0.023,
-                    0.016,
-                    INK,
-                );
-                for i in 0..4 {
-                    oval(
-                        g,
-                        vec3(
-                            (0.234 + 0.038 * i as f32) * d,
-                            1.06 - 0.081 * i as f32,
-                            -0.288,
-                        ),
-                        vec3(0.014, 0.02, 0.01),
-                        vec3(0.887, 0.239, 0.26),
-                    )
-                }
-            }
-            smile(g, vec3(0., 1.277, -0.363), 0.219, 0.217, false);
-            oval(
-                g,
-                vec3(0., 0.818, -0.405),
-                vec3(0.03, 0.016, 0.01),
-                vec3(0.652, 0.255, 0.238),
-            );
-        }
+        6 => star_body(g, c),
         7 => {
             oval(g, y * 1.61, vec3(0.429, 0.275, 0.295), c);
             oval(g, y * 1.305, vec3(0.228, 0.325, 0.212), c);
@@ -289,7 +131,7 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 vec3(0.685, 0.381, 0.142),
             );
             for d in pair {
-                let p = vec3(0.101 * d, 1.429, -0.219);
+                let p = vec3(0.102 * d, 1.429, -0.192);
                 oval(g, p, vec3(0.108, 0.143, 0.095), vec3(0.997, 0.875, 0.618));
                 g.pad(
                     p + vec3(-0.02 * d, -0.018, -0.092),
@@ -300,8 +142,8 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 oval(g, p + y * 0.072 - z * 0.008, vec3(0.116, 0.089, 0.104), c);
                 line(
                     g,
-                    p - x * 0.113 - z * 0.105 + y * 0.009,
-                    p + x * 0.113 - z * 0.105 + y * 0.009,
+                    p - x * 0.109 - z * 0.097 + y * 0.009,
+                    p + x * 0.109 - z * 0.097 + y * 0.009,
                     0.009,
                     0.009,
                     vec3(0.106, 0.31, 0.308),
@@ -322,7 +164,7 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 let q = a - 0.5;
                 vec3(0.539 * q, 1.17 - 0.093 * q * q, -0.244 + 0.33 * q * q)
             });
-            oval(g, vec3(0., 1.246, -0.345), vec3(0.099, 0.209, 0.101), c);
+            oval(g, vec3(0., 1.246, -0.319), vec3(0.099, 0.209, 0.101), c);
         }
         8 => {
             oval(
@@ -401,7 +243,7 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 let p = vec3(0.221 * d, 1.704, 0.);
                 oval(g, p, Vec3::splat(0.102), c);
                 oval(g, p - z * 0.064, Vec3::splat(0.052), cream);
-                eye(g, vec3(0.094 * d, 1.505, -0.238), 0.103, INK);
+                eye(g, vec3(0.099 * d, 1.505, -0.22), 0.098, INK);
                 oval(
                     g,
                     vec3(0.143 * d, 1.35, -0.203),
@@ -409,7 +251,40 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                     cream,
                 );
             }
-            smile(g, vec3(0., 1.369, -0.326), 0.197, 0.163, true);
+            oval(g, vec3(0., 1.316, -0.194), vec3(0.21, 0.127, 0.119), cream);
+            mouth(
+                g,
+                1.365,
+                0.169,
+                0.152,
+                |x, y| -0.315 + 0.32 * x * x + 0.78 * (y - 1.34).powi(2),
+                true,
+            );
+            curve(g, vec3(0.545, 0.575, 0.606), 0.005, 13, |t| {
+                vec3(
+                    0.,
+                    0.584 + t * 0.493,
+                    -0.289 + 0.84 * (0.584 + t * 0.493 - 0.779).powi(2),
+                )
+            });
+            for d in pair {
+                for k in -1..=1 {
+                    let h = k as f32 * 0.46;
+                    let start = vec3(
+                        d * (0.099 + h.sin() * 0.087),
+                        1.505 + 0.087 * h.cos(),
+                        -0.245,
+                    );
+                    line(
+                        g,
+                        start,
+                        start + vec3(d * 0.029 * h.sin(), 0.054 * h.cos(), 0.),
+                        0.008,
+                        0.006,
+                        INK,
+                    )
+                }
+            }
             oval(g, vec3(0., 1.399, -0.35), vec3(0.069, 0.039, 0.047), TONGUE);
             let p = vec3(0.337, 1.783, -0.174);
             for i in 0..6 {
@@ -441,6 +316,20 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
             oval(g, vec3(0., 0.354, 0.076), vec3(0.416, 0.254, 0.696), c);
             oval(g, vec3(0., 0.909, 0.151), vec3(0.391, 0.643, 0.597), pink);
             for d in pair {
+                for k in 0..6 {
+                    let theta = 0.24 + k as f32 * 1.038;
+                    let radius = if k % 2 == 0 { 0.087 } else { 0.063 };
+                    g.grid(16, 3, M, |a, t| {
+                        let u = theta.sin() * 0.858 + (a * TAU).cos() * t * radius;
+                        let v = theta.cos() * 0.858 + (a * TAU).sin() * t * radius;
+                        let n = vec3(d * (1. - u * u - v * v).sqrt(), u, v);
+                        (
+                            vec3(0., 0.909, 0.151) + vec3(0.395, 0.648, 0.602) * n,
+                            (n / vec3(0.395, 0.648, 0.602)).normalize(),
+                            vec3(0.601, 0.36, 0.776),
+                        )
+                    });
+                }
                 curve(g, vec3(0.717, 0.084, 0.202), 0.025, 53, |u| {
                     let a = u * TAU * 1.59;
                     vec3(
@@ -473,8 +362,10 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                 vec3(0.212, 0.257, 0.103),
                 vec3(0.991, 0.924, 0.692),
             );
-            oval(g, vec3(0., 1.169, -0.348), Vec3::splat(0.108), RED);
-            oval(g, vec3(0.039, 1.215, -0.44), Vec3::splat(0.023), W);
+            oval(g, vec3(0., 1.165, -0.35), vec3(0.095, 0.108, 0.03), RED);
+            oval(g, vec3(0., 1.167, -0.377), vec3(0.04, 0.071, 0.01), INK);
+            oval(g, vec3(0.024, 1.208, -0.384), Vec3::splat(0.023), W);
+            oval(g, vec3(0., 1.426, -0.302), Vec3::splat(0.038), INK);
             for d in pair {
                 line(
                     g,
@@ -497,7 +388,19 @@ fn torso(g: &mut Mesh, id: usize, c: Vec3, t: f32) {
                     line(g, p - x * 0.037, p + x * 0.037, 0.009, 0.008, INK)
                 }
             }
-            smile(g, vec3(0., 0.857, -0.336), 0.231, 0.303, true)
+            mouth(
+                g,
+                0.884,
+                0.211,
+                0.278,
+                |x, y| {
+                    -0.322
+                        * (1. - (x / 0.379).powi(2) - ((y - 0.905) / 0.639).powi(2))
+                            .max(0.12)
+                            .sqrt()
+                },
+                true,
+            )
         }
     }
 }
@@ -548,7 +451,7 @@ pub fn model(s: &Game, head: bool) -> Mesh {
     }
     if id != 10 {
         for d in [-1., 1.] {
-            let sway = d * amp * pace.sin();
+            let sway = d * amp * (pace.sin() * 0.928 + (pace * 2.).sin() * 0.072);
             let x = Vec3::X * d;
             let mut p = x * [0.484, 0.339, 0.192, 0.371, 0.278, 0.16, 0.293][i]
                 + y * [1.007, 1.061, 0.963, 0.941, 0.981, 0.63, 0.89][i];
@@ -649,15 +552,29 @@ pub fn model(s: &Game, head: bool) -> Mesh {
             );
             if id == 8 {
                 for l in [-1., 1.] {
-                    let claw = r + x * l * 0.091 + y * 0.077;
-                    line(
-                        &mut g,
-                        claw,
-                        claw + y * 0.153 - z * 0.096 - x * l * 0.038,
-                        0.098,
-                        0.024,
-                        c,
-                    )
+                    let grip = 0.5 + 0.5 * (s.time * 2.3 + d * 0.4).sin();
+                    let opening = if s.play.act > 0 {
+                        0.23
+                    } else {
+                        0.072 + 0.065 * grip
+                    };
+                    g.grid(14, 10, M, |a, b| {
+                        let angle = b * 1.21;
+                        let axis = x * l * (angle.cos() * 0.51 - angle.sin() * 0.76)
+                            + y * angle.cos()
+                            - z * 0.263;
+                        let side = axis.cross(z).normalize_or_zero();
+                        let rim = z * (a * TAU).sin() + side * (a * TAU).cos();
+                        let p = r
+                            + x * l * (0.091 + 0.092 * (PI * b).sin() + opening * b - 0.116 * b)
+                            + y * (0.055 + 0.201 * b)
+                            - z * 0.064 * b;
+                        (
+                            p + rim * (0.105 - 0.098 * b * b),
+                            rim,
+                            c * (0.93 + 0.07 * b),
+                        )
+                    })
                 }
             } else if id != 6 {
                 let grip = d > 0. && s.play.act != 0 && (s.play.wind > 0. || s.play.wind < -0.762);
@@ -679,17 +596,29 @@ pub fn model(s: &Game, head: bool) -> Mesh {
                 line(&mut g, r, thumb, 0.029, 0.023, hand);
                 oval(&mut g, thumb, Vec3::splat(0.024), hand);
             }
+            if id == 9 {
+                for (u, col) in [(0.42, RED), (0.51, BLUE), (0.79, vec3(0.475, 0.536, 0.563))] {
+                    line(
+                        &mut g,
+                        q.lerp(r, u),
+                        q.lerp(r, u + 0.055),
+                        0.099,
+                        0.098,
+                        col,
+                    )
+                }
+            }
             if head {
                 for k in 0..if id == 7 { 2 } else { 1 } {
                     let top =
                         x * (if id == 7 {
-                            0.079 + k as f32 * 0.124
+                            0.073 + k as f32 * 0.135
                         } else {
                             0.197
                         }) + y * (if id == 11 { 0.401 } else { 0.545 });
                     let phase = pace + if d < 0. { PI } else { 0. } + k as f32 * 0.61;
-                    let drive = phase.sin() * amp;
-                    let lift = phase.cos().max(0.) * amp;
+                    let drive = (phase.sin() * 0.933 - 0.067 * (3. * phase).sin()) * amp;
+                    let lift = (phase.cos().max(0.)).powf(1.37) * amp;
                     let length = if id == 11 {
                         0.186
                     } else if id == 6 {
@@ -697,7 +626,15 @@ pub fn model(s: &Game, head: bool) -> Mesh {
                     } else {
                         0.314
                     };
-                    let mut end = vec3(top.x, 0.091 + 0.131 * lift - bob, -drive * length);
+                    let mut end = vec3(
+                        if id == 7 {
+                            top.x + d * 0.039 * k as f32
+                        } else {
+                            top.x
+                        },
+                        0.091 + 0.131 * lift - bob + if id == 6 { -0.031 } else { 0. },
+                        -drive * length,
+                    );
                     if s.play.em > 0 {
                         let u = s.play.et * 6.48;
                         end.x += d * 0.042 * u.sin();
@@ -724,6 +661,23 @@ pub fn model(s: &Game, head: bool) -> Mesh {
                     if s.riding {
                         mid = top - z * 0.331;
                         end = mid - y * 0.309 - z * 0.05
+                    }
+                    if id == 6 && !s.riding {
+                        let base = top - y * 0.184;
+                        let axis = (end - base).normalize_or_zero();
+                        let across = axis.cross(Vec3::Z).normalize_or_zero();
+                        let side = across.cross(axis);
+                        g.grid(21, 10, M, |a, t| {
+                            let norm = across * (a * TAU).sin() + side * (a * TAU).cos();
+                            let w = 0.131 * (1. - 0.69 * t.powf(1.61));
+                            (
+                                base.lerp(end, t) + norm * w,
+                                (norm + axis * 0.26 * t).normalize_or_zero(),
+                                c,
+                            )
+                        });
+                        oval(&mut g, end, vec3(0.047, 0.049, 0.054), c);
+                        continue;
                     }
                     let leg = if id == 9 { W } else { c };
                     let size = [0.036, 0.128, 0.052, 0.061, 0.131, 0.0, 0.063][i];
@@ -764,7 +718,11 @@ pub fn model(s: &Game, head: bool) -> Mesh {
                     oval(
                         &mut g,
                         end - z * 0.065,
-                        vec3(size.max(0.092), 0.089, 0.176),
+                        if id == 7 {
+                            vec3(0.066, 0.077, 0.189)
+                        } else {
+                            vec3(size.max(0.092), 0.089, 0.176)
+                        },
                         match id {
                             5 => INK,
                             9 => vec3(0.46, 0.495, 0.541),
@@ -811,16 +769,33 @@ pub fn model(s: &Game, head: bool) -> Mesh {
     } else {
         Vec3::ZERO
     };
+    let breathe = (s.time * 2.52).sin() * 0.009;
     let body_rot = if head && !s.riding {
         tilt * Quat::from_rotation_z(0.029 * pace.sin() * amp)
             * Quat::from_rotation_y(0.086 * pace.sin() * amp)
     } else {
         Quat::IDENTITY
     };
+    let blink = 1.
+        - smooth(
+            0.018,
+            0.097,
+            ((s.time + id as f32 * 0.631) % 3.91 - 1.827).abs(),
+        );
     for (idx, v) in g.v.iter_mut().enumerate() {
         let mut local = Vec3::from_slice(&v[..3]);
+        if head && !s.riding && s.play.em == 0 && local.y > 0.66 {
+            let h = smooth(0.66, 1.43, local.y);
+            let side = (s.time * 1.25).sin() * 0.018 * h;
+            local.x += side + amp * 0.022 * (pace - 0.65).sin() * h;
+            local.z -= (s.time * 2.29).cos() * 0.007 * h + amp * 0.056 * h;
+        }
+        if blink > 0. && v[11] == 40. {
+            local.y += (v[6] - local.y) * blink * 0.944;
+            local.z += (v[7] - local.z) * blink * 0.4;
+        }
         if head && !s.riding && s.play.em == 0 && idx < upper {
-            let breath = (s.time * 2.52).sin() * 0.009;
+            let breath = breathe;
             local.y += breath * (local.y - 0.65).max(0.)
         }
         local = body_rot * (local - pivot) + pivot + dance;

@@ -135,7 +135,10 @@ impl Game {
         if self.play.hide {
             return false;
         }
-        self.play.wheel
+        self.riding
+            || self.helm.fps
+            || self.helm.fly
+            || self.play.wheel
             || self.play.notice > 0.
             || self.play.at_range
             || self.play.act > 0
@@ -409,6 +412,7 @@ pub fn prop(g: &mut Mesh, k: u8, p: Vec3, f: Vec3) {
 }
 pub fn objects(s: &Game) -> Mesh {
     let mut g = Mesh::default();
+    harbor::buoys(&mut g, s);
     let y = Vec3::Y;
     let x = Vec3::X;
     if s.eye.xz().distance_squared(vec2(0., 20.)) < 64. * 64. {
@@ -561,6 +565,33 @@ impl Game {
             self.play.et = 1.88;
             self.play.heading = self.yaw;
             self.play.planted = true;
+        }
+        if n == 38 || n == 39 {
+            self.pier();
+            self.play.notice = 0.;
+            self.eye = vec3(-1.7, 5.53, -6.8);
+            self.yaw = 0.99;
+            self.pitch = -0.43;
+            if n == 39 {
+                self.pause = true;
+                self.blend = 1.;
+                self.page = 6;
+                self.selected = 1
+            }
+        }
+        if n == 40 && owner::local() {
+            self.pause = true;
+            self.blend = 1.;
+            self.page = 5;
+            self.selected = 1
+        }
+        if n == 41 || n == 42 {
+            self.embark(if n == 41 { 1 } else { 2 });
+            self.helm.fps = true;
+            self.helm.measured = 0.;
+            self.yaw = self.ship.z - 0.601;
+            self.pitch = -0.209;
+            self.eye = self.seat();
         }
         if n == 37 {
             self.pause = true;

@@ -9,6 +9,7 @@ out vec2 uv;
 flat out int id;
 void main(){
  id=int(data.w+.5);uv=coord;C=data.rgb*tint.rgb;
+ if(id==15&&C.r>.59&&C.g<.092&&C.b<.09&&tint.w>1.5)C=tint.w<2.5?vec3(.025,.357,.617):vec3(.965,.418,.056);
  vec3 p=pos;
  if((id>=20&&id<=27)||id==36||tint.w>5.){
  float phase=T*tint.w+model[3].x*1.74;
@@ -25,6 +26,8 @@ void main(){
  if(id==11||id==13||id==7||id==8||id==14||id==33){
  float w=id==33?uv.y*uv.y*.114:id==11?uv.y*uv.y*.26:max(0.,p.y)*.17;
  float f=T*1.77+P.x*.46+P.z*.51;
- P+=w*vec3(sin(f)+.32*cos(2.8*f),.43*sin(f*1.8),.45*cos(f));}
+ float breeze=.68+.28*sin(T*.61+P.z*.048);
+ P+=w*breeze*vec3(sin(f)+.22*cos(2.8*f),.38*sin(f*1.8),.51*cos(f));
+ if(id==11)P.y+=.047*abs(uv.x-.5)*sin(3.2*T+P.x*2.4+P.z*1.9);}
  gl_Position=vp*vec4(P,1.);
 }

@@ -254,7 +254,7 @@ impl World {
             let p = if j == 0 {
                 vec3(1.4, 0., -22.)
             } else if j == 1 {
-                vec3(-3.8, 0., -14.)
+                vec3(-8.1, 0., -23.2)
             } else if j == 2 {
                 vec3(-1., 0., 6.)
             } else {

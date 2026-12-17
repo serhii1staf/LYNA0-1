@@ -57,7 +57,20 @@ pub struct State {
 }
 pub fn listener(g: &Game) -> State {
     let h = ground(g.eye);
-    let d = (g.eye - vessel(g).pos()).length();
+    let d = if g.riding {
+        0.
+    } else {
+        g.eye.distance(vessel(g).pos())
+    };
+    let mut nearby = 0.;
+    for i in 0..3 {
+        if i != g.net.slot {
+            let b = g.ship_at(i);
+            nearby += smooth(0.24, 8., b.w.abs())
+                * (1. - smooth(4., 56., b.xy().distance(g.eye.xz())))
+                * 0.38;
+        }
+    }
     let shore = vec3(
         height(g.eye.x - 3., g.eye.z) - height(g.eye.x + 3., g.eye.z),
         0.,
@@ -81,9 +94,10 @@ pub fn listener(g: &Game) -> State {
             1.
         } else {
             smooth(0.5, 5., g.ship.w.abs())
-        }) / (1. + 0.07 * d),
+        }) / (1. + 0.07 * d)
+            + nearby,
         rpm: g.ship.w.abs(),
-        step: if g.under() || g.swim || g.riding {
+        step: if g.under() || ((g.swim || g.riding || g.helm.fly) && g.fx < 9) {
             0
         } else {
             g.fx
@@ -170,15 +184,16 @@ pub fn start() -> SyncSender<State> {
                 rev += (s.rpm - rev) * 0.001;
                 phase = (phase + TAU * (44. + rev * 5.6) / 48000.) % TAU;
                 let engine = motor
-                    * (phase.sin() * 0.13
-                        + (0.18 * phase.sin() + phase * 2.).sin() * 0.052
-                        + (phase * 4.).cos() * 0.045
-                        + noise * (0.087 + 0.01 * rev));
+                    * (phase.sin() * 0.067
+                        + (0.18 * phase.sin() + phase * 2.).sin() * 0.029
+                        + (phase * 4.).cos() * 0.012
+                        + (low * 0.56 + noise * 0.23) * (0.086 + 0.015 * rev)
+                        + bass * (0.95 + rev * 0.039));
                 let mut surface = (noise * 0.11 + low * 0.67)
                     * (0.61 + s.wind * 0.52)
                     * (0.88 + 0.19 * (t * 1.47).sin())
                     + engine;
-                let chirp = t % 9.31;
+                let chirp = t % 18.71;
                 let birdt = chirp % 0.36;
                 bird = (bird + TAU / 48000. * (1720. + 1145. * (birdt * 14.).sin() + chirp * 130.))
                     % TAU;
@@ -186,9 +201,9 @@ pub fn start() -> SyncSender<State> {
                     surface += bird.sin()
                         * (1. - smooth(0.03, 0.24, birdt))
                         * smooth(0., 0.046, birdt)
-                        * (0.014 + s.wind * 0.055)
+                        * (0.006 + s.wind * 0.018)
                 }
-                let gull = (t + 4.) % 16.32;
+                let gull = (t + 5.) % 27.32;
                 if gull < 1.48 {
                     surface += ((gull * 1010. + (gull * 6.).sin() * 29.) * TAU).sin()
                         * 0.018
@@ -201,7 +216,7 @@ pub fn start() -> SyncSender<State> {
                     3 => noise * 0.9 + low,
                     4 => w * 0.26 + noise * 0.9,
                     9 => low * 1.71 * (1. - click) + noise * 0.215,
-                    10 => (t * TAU * 659.).sin() * 0.26 + (t * TAU * 988.).sin() * 0.121,
+                    10 => (t * TAU * 659.).sin() * 0.137 + (t * TAU * 988.).sin() * 0.074,
                     11 => bass * 2.18 + low * 2.3 + noise * 0.44 * click,
                     _ => noise * 0.56 + low * 3.2,
                 };

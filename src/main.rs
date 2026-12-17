@@ -7,9 +7,11 @@ use std::{
     io::Write,
     time::{Duration, Instant},
 };
+mod harbor;
 mod heroes;
 mod mesh;
 mod net;
+mod owner;
 mod play;
 use mesh::*;
 mod world;
@@ -173,7 +175,7 @@ impl App {
         if self.s.auto && !self.check {
             let mut max: f32 = [0.8, 0.93, 1.08, 1.09, 1.0][self.s.quality];
             if self.s.net.others.len() >= 8 {
-                max = max.min(1.);
+                max = max.min(0.88);
             }
             if p95 > 16.89 || avg > 16.49 {
                 self.s.scale = (self.s.scale - 0.05).max(0.61).min(max)
@@ -336,11 +338,17 @@ impl EventHandler for App {
             if self.frame > 16 {
                 self.samples.push(ms)
             }
+            if self.samples.len() % 30 == 0 && !self.samples.is_empty() {
+                self.s.helm.measured =
+                    1000. * self.samples.len() as f32 / self.samples.iter().sum::<f32>();
+            }
             if self.samples.len() >= 180 {
                 self.stats()
             }
         } else if self.check {
             let n = self.frame / frames;
+            self.s.net.slot = 0;
+            self.s.net.fleet = harbor::FLEET;
             self.s.ship = vec4(9., -11., 2.36, 0.);
             let elapsed = self.s.time;
             self.s.pose(n);
@@ -382,6 +390,7 @@ impl EventHandler for App {
         if !self.check {
             let was_online = self.s.net.joined;
             self.s.multiplayer(dt);
+            self.s.revise_access();
             if !was_online
                 && self.s.net.joined
                 && self.s.pause
@@ -500,7 +509,7 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench { 22 } else { 37 }) {
+                if n == (if self.bench { 22 } else { 42 }) {
                     window::quit()
                 }
             }
@@ -580,6 +589,49 @@ impl EventHandler for App {
                 self.samples.clear()
             }
             K::F11 => s.toggle_full(),
+            K::P | K::F8 => {
+                let panel = if k == K::P { 5 } else { 6 };
+                if panel == 5 && !s.is_owner() {
+                    if !s.pause {
+                        s.toast("Панель доступна владельцу".into())
+                    }
+                    return;
+                }
+                if s.pause && s.page == panel {
+                    s.set_pause(false);
+                    self.locked = true
+                } else {
+                    s.set_pause(true);
+                    self.locked = false;
+                    s.switch(panel);
+                    if panel == 5 {
+                        s.helm.target = s
+                            .net
+                            .others
+                            .first()
+                            .map(|q| q.p.id.clone())
+                            .unwrap_or_default()
+                    }
+                }
+            }
+            K::F9 => {
+                s.helm.fps = !s.helm.fps;
+                s.menu_dirty = true
+            }
+            K::B if s.riding => {
+                s.helm.orbit = !s.helm.orbit;
+                if s.chase == s.helm.orbit {
+                    s.yaw = s.ship.z
+                }
+                s.toast(
+                    if s.chase != s.helm.orbit {
+                        "Свободный обзор"
+                    } else {
+                        "Камера по курсу"
+                    }
+                    .into(),
+                )
+            }
             K::F6 => {
                 s.set_pause(true);
                 self.locked = false;
@@ -634,18 +686,7 @@ impl EventHandler for App {
                 s.feet = level(s.eye);
                 s.eye = s.feet + Vec3::Y * 1.685;
             }
-            K::F4 if s.net.joined => {
-                s.net.seat_cmd(true);
-            }
-            K::F4 => {
-                s.reset();
-                s.riding = true;
-                s.chase = true;
-                s.zoom = 1.;
-                s.yaw = s.ship.z;
-                s.eye = s.seat();
-                s.pitch = -0.222;
-            }
+            K::F4 => s.embark(0),
             K::F12 => self.photo = true,
             _ => {
                 s.keys.insert(k);
@@ -773,7 +814,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  IV   •   Архипелаг".into(),
+        window_title: "Лагуна  V   •   Архипелаг".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -792,7 +833,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna4", "../../outputs/Laguna4"]
+                let p = ["../Laguna5", "../../outputs/Laguna5"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -800,6 +841,80 @@ mod tests {
             }
             World::make()
         })
+    }
+    #[test]
+    fn access_steps() {
+        let field = &scene().blocks;
+        let mut g = Game::new();
+        g.keys.insert(K::W);
+        g.keys.insert(K::LeftShift);
+        for _ in 0..258 {
+            let d = vessel(&g).pos() - g.eye;
+            g.yaw = d.x.atan2(-d.z);
+            g.tick(1. / 120., field);
+        }
+        println!("Stair approach {:?}", g.feet);
+        assert!(g.feet.x > 3.34);
+        g.keys.clear();
+        g.board();
+        assert!(g.riding);
+    }
+    #[test]
+    fn harbor_and_camera() {
+        let field = &scene().blocks;
+        let mut g = Game::new();
+        for j in 0..3 {
+            g.pier();
+            g.feet.z = harbor::FLEET[j].y;
+            g.eye = g.feet + Vec3::Y * 1.685;
+            g.board();
+            assert!(g.riding, "slot {j}");
+            assert_eq!(g.net.slot, j);
+            g.chase = true;
+            g.yaw = g.ship.z;
+            let yaw = g.yaw;
+            g.keys.insert(K::W);
+            for _ in 0..200 {
+                g.tick(1. / 120., field)
+            }
+            println!("pier {j} {:?}", g.ship);
+            assert!(g.ship.w > 4.);
+            g.keys.insert(K::D);
+            for _ in 0..56 {
+                g.tick(1. / 120., field)
+            }
+            assert!((g.yaw - yaw).abs() < 0.001 && (g.ship.z - yaw).abs() > 0.1);
+            g.reset();
+        }
+        let mut last = 0.92;
+        for j in 0..=80 {
+            let x = -3.78 + j as f32 * 0.1;
+            let y = field.surface(vec3(x, last, -14.), 0.205, 1.79);
+            assert!((y - last).abs() < 0.312, "dock slope {x} {y} {last}");
+            last = y;
+        }
+        g.embark(2);
+        for (i, p) in harbor::ROUTE.iter().enumerate() {
+            g.ship.x = p.x;
+            g.ship.y = p.y;
+            g.time += 3.;
+            g.navigate(0.008);
+            assert_eq!(g.helm.gate, (i + 1) % 7);
+        }
+        assert_eq!(g.helm.best, 18000);
+        if owner::local() {
+            g.pier();
+            g.selected = 0;
+            g.admin_action(1);
+            assert_eq!(g.helm.speed, 1);
+            g.selected = 1;
+            g.admin_action(1);
+            g.keys.insert(K::Space);
+            for _ in 0..100 {
+                g.tick(1. / 120., field)
+            }
+            assert!(g.feet.y > 5.);
+        }
     }
     #[test]
     fn target_range_actions() {
@@ -933,6 +1048,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(16));
         }
         assert!(a.feet.distance(spot) < 0.32 && !a.net.leaving);
+        if owner::local() {
+            assert!(a.net.owner && b.net.owner, "owner authentication");
+            b.pier();
+            b.embark(2);
+            for _ in 0..115 {
+                a.multiplayer(0.016);
+                b.multiplayer(0.016);
+                if b.net.seat == 0 && a.net.others.iter().any(|v| v.p.slot == 2 && v.p.seat == 0) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(16))
+            }
+            assert!(b.riding && b.net.slot == 2);
+            let target = a.net.others[0].p.id.clone();
+            a.net.summon(target);
+            for _ in 0..120 {
+                a.multiplayer(0.016);
+                b.multiplayer(0.016);
+                b.tick(0.016, field);
+                std::thread::sleep(Duration::from_millis(16));
+                if !b.riding && b.feet.distance(a.feet) < 3. {
+                    break;
+                }
+            }
+            assert!(!b.riding && b.feet.distance(a.feet) < 3.);
+            println!("ECDSA owner login, third boat seat and cross-client teleport OK");
+        }
         a.net.disconnect();
         b.net.disconnect();
     }

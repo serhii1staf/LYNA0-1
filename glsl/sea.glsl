@@ -31,6 +31,21 @@ void main(){
  wake=max(wake,u.w*(1.-smoothstep(.0,1.53,r)));
  }}}
  wake+=smoothstep(1.,8.,abs(ship.w))*smoothstep(2.5,3.75,back)*(1.-smoothstep(4.,12.,back))*(1.-smoothstep(.42,1.54,width))*.72;
+ float nearest=boatDist;
+ for(int j=0;j<3;j++){
+    vec4 boat=fleet[j]; vec2 diff=q-boat.xy;
+    if(dot(diff,diff)>625.)continue;
+    nearest=min(nearest,length(diff));
+    vec2 ahead=vec2(sin(boat.z),-cos(boat.z));
+    float across=abs(dot(diff,vec2(-ahead.y,ahead.x)));
+    float along=dot(diff,ahead);
+    float vel=smoothstep(.8,13.,abs(boat.w));
+    if(!submerged&&across<.82&&along> -2.97&&along<1.48&&P.y>.07)discard;
+    float crest=abs(across-(1.13-.105*along+.18*b.y));
+    float vTrail=abs(across-.88+.24*along+b.x);
+    wake=max(wake,vel*((1.-smoothstep(.12,.63,crest))*(1.-smoothstep(1.6,3.25,abs(along)))+
+       (1.-smoothstep(.03,1.17,vTrail))*smoothstep(.5,3.2,-along)*exp(min(0.,along*.127))));
+ }
  d+=wake*(a+b)*.44;
  vec3 n=normalize(vec3(-d.x,1.,-d.y));
  vec2 st=gl_FragCoord.xy/res;
@@ -39,7 +54,7 @@ void main(){
  vec2 duv=n.xz*min(1.,thickness*.53)*min(.065,1.24/dist);
  vec2 coord=clamp(st+duv,.001,.999);
  float len=depthM(texture(depth,coord).r)-1./viewZ;
- if(len<.012){coord=st;len=thickness;}
+ if(len<.012 || (nearest<6.&&abs(len-thickness)>.65)){coord=st;len=thickness;}
  vec3 through=texture(scene,coord).rgb;
  vec3 r=reflect(-v,n);
  float nv=sat(abs(dot(n,v)));
@@ -53,7 +68,7 @@ void main(){
  }else{
  vec4 rp=mirror*vec4(P.x,0.,P.z,1.);
  vec2 proj=rp.xy/max(.01,rp.w)*.5+.5;
- float hullProx=1.-smoothstep(2.9,7.,length(P.xz-ship.xy));
+ float hullProx=1.-smoothstep(2.9,7.,nearest);
  vec2 refuv=proj+(1.-.71*hullProx)*n.xz*vec2(.044,.111)*mix(.39,1.,min(1.,18./dist));
  vec3 env=sky(vec3(r.x,abs(r.y),r.z));
  if(all(greaterThan(refuv,vec2(.002)))&&all(lessThan(refuv,vec2(.998)))){
@@ -62,12 +77,14 @@ void main(){
  }
  float oc=visibility(P,vec3(0,1,0));
  float fresnel=.021+.79*pow(1.-nv,5.6)+hullProx*(.18-.08*nv);
- vec3 deep=mix(vec3(.007,.367,.303),vec3(.0015,.081,.132),1.-exp(-max(len-2.,0.)*.065));
+ vec3 deep=mix(vec3(.008,.356,.319),vec3(.0015,.081,.132),1.-exp(-max(len-2.,0.)*.065));
  deep*=strength()*(.36+.64*oc)*mix(vec3(.91,.67,.5),vec3(1.),noon());
  vec3 tr=exp(-max(.0,len)*vec3(.514,.197,.138));
  col=mix(deep,through,tr);
  col=mix(col,env,fresnel);
  float glint=sat(dot(r,sun));
+ float shimmer=pow(sat(dot(normalize(r+vec3(b.x*.028,0.,a.y*.037)),sun)),584.);
+ col+=beam()*oc*shimmer*(.296+.186*fade);
  col+=beam()*oc*(pow(glint,312.)*1.26+pow(glint,2048.)*15.+.112*pow(glint,41.));
  vec2 coast=q+1.33*a+.5*b;
  float t=texture(noiseTex,coast*.272+vec2(.027,.018)*T).a;

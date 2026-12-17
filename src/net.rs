@@ -19,6 +19,10 @@ pub const HERO: [&str; 7] = [
 #[derive(Deserialize, Clone, Default, Debug)]
 #[serde(default)]
 pub struct Player {
+    pub gate: usize,
+    pub best: u32,
+    pub owner: bool,
+    pub slot: usize,
     pub id: String,
     pub name: String,
     pub a: usize,
@@ -34,6 +38,10 @@ pub struct Player {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Snapshot {
+    name: String,
+    ms: u32,
+    nonce: String,
+    fleet: [[f32; 4]; 3],
     t: String,
     id: String,
     players: Vec<Player>,
@@ -51,7 +59,8 @@ pub struct Peer {
 }
 pub enum Cmd {
     Motion(Player, [f32; 4]),
-    Seat(bool),
+    Seat(bool, usize),
+    Summon(String),
     Fire(u8, [f32; 3], [f32; 3]),
     Close,
 }
@@ -60,6 +69,9 @@ struct Link {
     rx: Receiver<Snapshot>,
 }
 pub struct Session {
+    pub fleet: [Vec4; 3],
+    pub slot: usize,
+    pub owner: bool,
     pub leaving: bool,
     pub name: String,
     pub room: String,
@@ -85,6 +97,9 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             name: String::new(),
+            fleet: harbor::FLEET,
+            slot: 0,
+            owner: false,
             leaving: false,
             room: "LAGUNA".into(),
             queue: 0,
@@ -130,6 +145,7 @@ fn exchange(
     };
     let mut boat = [9., -11., 2.36, 0.];
     let mut ride = false;
+    let mut restore_slot = 0;
     let clock = Instant::now();
     let mut failures = 0;
     loop {
@@ -161,7 +177,7 @@ fn exchange(
         tcp.set_nodelay(true).ok();
         if socket
             .send(Message::text(
-                json!({"t":"join","v":4,"name":name,"room":room,"auto":auto}).to_string(),
+                json!({"t":"join","v":5,"name":name,"room":room,"auto":auto}).to_string(),
             ))
             .is_err()
         {
@@ -187,9 +203,15 @@ fn exchange(
                             json!({"t":"fire","k":k,"o":o,"v":v}).to_string(),
                         ));
                     }
-                    Ok(Cmd::Seat(on)) => {
+                    Ok(Cmd::Summon(id)) => {
+                        let _ = socket
+                            .send(Message::text(json!({"t":"summon","target":id}).to_string()));
+                    }
+                    Ok(Cmd::Seat(on, slot)) => {
                         restore = false;
-                        let _ = socket.send(Message::text(json!({"t":"seat","on":on}).to_string()));
+                        let _ = socket.send(Message::text(
+                            json!({"t":"seat","on":on,"slot":slot}).to_string(),
+                        ));
                     }
                     Err(TryRecvError::Empty) => break,
                 }
@@ -214,6 +236,14 @@ fn exchange(
                     };
                     seen = Instant::now();
                     failures = 0;
+                    if world.t == "challenge" {
+                        if let Some(signature) = owner::proof(&world.nonce) {
+                            let _ = socket.send(Message::text(
+                                json!({"t":"proof","signature":signature}).to_string(),
+                            ));
+                        }
+                        continue;
+                    }
                     if world.t == "full" {
                         status("full");
                         return;
@@ -228,7 +258,9 @@ fn exchange(
                         }
                         if restore {
                             restore = false;
-                            let _ = socket.send(Message::text(r#"{"t":"seat","on":true}"#));
+                            let _ = socket.send(Message::text(
+                                json!({"t":"seat","on":true,"slot":restore_slot}).to_string(),
+                            ));
                             continue;
                         }
                         if world.echo > 0 {
@@ -238,10 +270,10 @@ fn exchange(
                             rtt = if rtt == 0 { ms } else { (rtt * 3 + ms) / 4 };
                         }
                         world.echo = rtt;
-                        ride = world
-                            .players
-                            .iter()
-                            .any(|p| p.id == world.id && p.seat >= 0)
+                        if let Some(p) = world.players.iter().find(|p| p.id == world.id) {
+                            ride = p.seat >= 0;
+                            restore_slot = p.slot
+                        }
                     }
                     if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = tx.try_send(world)
                     {
@@ -272,6 +304,7 @@ impl Session {
             let _ = link.tx.try_send(Cmd::Close);
         }
         self.joined = false;
+        self.owner = false;
         self.leaving = false;
         self.queue = 0;
         self.score = 0;
@@ -339,9 +372,19 @@ impl Session {
             let _ = l.tx.try_send(Cmd::Fire(k, o.to_array(), v.to_array()));
         }
     }
+    pub fn summon(&self, id: String) {
+        if self.owner {
+            if let Some(l) = &self.link {
+                let _ = l.tx.try_send(Cmd::Summon(id));
+            }
+        }
+    }
     pub fn seat_cmd(&self, on: bool) {
+        self.seat_at(on, self.slot)
+    }
+    pub fn seat_at(&self, on: bool, slot: usize) {
         if let Some(l) = &self.link {
-            let _ = l.tx.try_send(Cmd::Seat(on));
+            let _ = l.tx.try_send(Cmd::Seat(on, slot));
         }
     }
     pub fn profile(&self) {
@@ -412,6 +455,7 @@ impl Game {
             let before = (self.net.joined, self.net.others.len(), self.net.seat);
             match w.t.as_str() {
                 "queue" => {
+                    self.net.owner = false;
                     if self.net.queue != w.position || self.net.joined {
                         self.net.joined = false;
                         self.net.queue = w.position;
@@ -421,6 +465,23 @@ impl Game {
                         self.net.status = format!("Очередь  ·  № {}", w.position);
                         self.menu_dirty = true
                     }
+                }
+                "finish" => {
+                    self.toast(format!(
+                        "Финиш   ·   {}     {:0.2} с",
+                        w.name,
+                        w.ms as f32 * 0.001
+                    ));
+                }
+                "warp" => {
+                    let to = Vec3::from_array(w.o);
+                    self.riding = false;
+                    self.net.seat = -1;
+                    self.relocate(to + vec3(1.55, -1.55, 0.));
+                    self.toast("Владелец позвал вас к себе".into());
+                }
+                "summoned" => {
+                    self.toast("Игрок перемещён".into());
                 }
                 "fire" => {
                     if (1..=2).contains(&w.k) {
@@ -438,19 +499,61 @@ impl Game {
                     }
                     let seat = if self.net.leaving { -1 } else { me.seat };
                     if self.auto && w.players.len() > 8 {
-                        self.scale = self.scale.min(1.);
+                        self.scale = self.scale.min(0.88);
                     }
                     if !self.net.joined {
                         self.net.code = w.room;
                         self.net.queue = 0;
                         self.toast(format!("В игре   ·   {}", self.net.code));
                     }
-                    if self.net.score != me.score {
+                    if self.net.score != me.score || self.helm.best != me.best {
                         self.menu_dirty = true
                     }
                     self.net.score = me.score;
                     self.net.ping = w.echo as u32;
-                    self.net.boat = Vec4::from_array(w.boat);
+                    let first = !self.net.joined;
+                    if self.net.owner != me.owner {
+                        self.menu_dirty = true
+                    }
+                    self.net.owner = me.owner;
+                    let rider = if seat > 0 {
+                        w.players
+                            .iter()
+                            .find(|p| p.slot == me.slot && p.seat == 0)
+                            .unwrap_or(me)
+                    } else {
+                        me
+                    };
+                    let next = rider.gate.min(6);
+                    if self.helm.gate != next {
+                        if next == 1 {
+                            self.helm.start = self.time
+                        }
+                        self.helm.gate = next;
+                        self.fx = 10;
+                        self.menu_dirty = true
+                    }
+                    self.helm.best = me.best;
+                    if seat >= 0 {
+                        self.helm.fly = false
+                    }
+                    if seat >= 0 && self.net.slot != me.slot.min(2) {
+                        self.net.slot = me.slot.min(2);
+                        self.trail.fill(Vec4::ZERO);
+                    }
+                    for (j, entry) in w.fleet.into_iter().enumerate() {
+                        let mut b = Vec4::from_array(entry);
+                        let prev = self.net.fleet[j];
+                        b.z = prev.z + wrap(b.z - prev.z);
+                        self.net.fleet[j] = if first || prev.xy().distance(b.xy()) > 5. {
+                            b
+                        } else {
+                            prev.lerp(b, 0.72)
+                        };
+                        if j == self.net.slot {
+                            self.net.boat = b;
+                        }
+                    }
                     if !self.net.joined || (seat >= 0 && self.net.seat != seat) {
                         self.ship = self.net.boat
                     }
@@ -506,6 +609,7 @@ impl Game {
                     self.menu_dirty = true
                 }
                 "retry" => {
+                    self.net.owner = false;
                     self.net.status = "Восстанавливаем связь…".into();
                     self.menu_dirty = true
                 }
@@ -533,7 +637,9 @@ impl Game {
                 self.ship.lerp(b, alpha)
             };
             if self.riding {
-                self.yaw += next.z - self.ship.z
+                if self.chase == self.helm.orbit {
+                    self.yaw += next.z - self.ship.z
+                }
             }
             self.ship = next;
             if self.riding && self.pause {
@@ -553,8 +659,8 @@ impl Game {
                 q.pose[i] += d * if snap { 1. } else { alpha };
             }
         }
-        if self.net.refresh.elapsed().as_millis() > 430
-            && (self.net.board || (self.pause && self.page == 4))
+        if self.net.refresh.elapsed().as_millis() > 695
+            && (self.net.board || (self.pause && self.page >= 4))
         {
             self.menu_dirty = true;
             self.net.refresh = Instant::now()
@@ -569,6 +675,7 @@ pub struct Actor {
     seat: i32,
     last: Instant,
     visible: bool,
+    center: Vec3,
 }
 impl Actor {
     pub unsafe fn new() -> Self {
@@ -579,10 +686,11 @@ impl Actor {
             seat: -2,
             last: Instant::now(),
             visible: false,
+            center: Vec3::ZERO,
         }
     }
-    pub unsafe fn draw(&self) {
-        if self.visible {
+    pub unsafe fn draw(&self, vp: Mat4) {
+        if self.visible && render::in_view(vp, self.center, 2.21) {
             self.gpu.draw(1)
         }
     }
@@ -593,7 +701,7 @@ impl Actor {
         let seated = q.p.seat >= 0;
         let eye = vec3(a[0], a[1], a[2]);
         let transform = if seated {
-            vessel(s)
+            s.vessel_at(q.p.slot)
         } else {
             Ins::new(eye, -a[3], Vec3::ONE, Vec3::ONE)
         };
@@ -602,15 +710,20 @@ impl Actor {
             return;
         }
         self.visible = true;
+        self.center = if seated {
+            transform.tr.transform_point3(seat_position(q.p.seat))
+        } else {
+            eye - Vec3::Y * 0.81
+        };
         self.gpu.set(&[transform]);
         let interval = if q.p.em > 0 || q.p.act > 0 {
-            if dist < 400. {
+            if dist < 144. {
                 14
             } else {
                 32
             }
         } else if seated && q.p.a <= 9 {
-            500
+            215
         } else if dist > 35. * 35. {
             84
         } else if a[6] < 0.03 {
@@ -636,8 +749,8 @@ impl Actor {
         g.play.act = q.p.act;
         g.play.wind = q.p.wind;
         g.hour = s.hour;
-        g.ship = s.ship;
-        g.rudder = s.rudder;
+        g.ship = s.ship_at(q.p.slot);
+        g.rudder = if s.net.slot == q.p.slot { s.rudder } else { 0. };
         g.eye = Vec3::ZERO;
         g.yaw = 0.;
         g.pitch = a[4];
@@ -652,7 +765,9 @@ impl Actor {
             g.eye = g.seat();
             g.swim = false
         }
-        let mut m = mesh::with_lod(!seated && dist > 8. * 8., || body(&g, true));
+        let mut m = mesh::with_lod((!seated && dist > 6. * 6.) || dist > 10. * 10., || {
+            body(&g, true)
+        });
         if seated {
             let inv = transform.tr.inverse();
             for v in &mut m.v {

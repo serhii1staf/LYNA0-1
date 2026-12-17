@@ -280,6 +280,31 @@ pub fn hull(large: bool) -> Mesh {
         }
     }
     if large {
+        // Coaming and aft bulkhead close the gaps around the cockpit.
+        g.pad(
+            vec3(0., 0.411, -1.064),
+            vec3(0.912, 0.263, 0.074),
+            IVORY,
+            15,
+        );
+        g.pad(
+            vec3(0., 0.372, 3.256),
+            vec3(0.924, 0.228, 0.073),
+            LEATHER,
+            15,
+        );
+        for i in -3..=3 {
+            let x = i as f32 * 0.162;
+            g.twig(
+                vec3(x, 0.712, -1.369),
+                vec3(x, 0.756, -2.191),
+                0.004,
+                0.004,
+                vec3(0.202, 0.12, 0.079),
+                17,
+                6,
+            )
+        }
         let o = vec3(-0.49, 0.944, -0.057);
         let up = vec3(0., 0.18, -0.076);
         g.twig(o, vec3(-0.49, 0.821, -0.435), 0.066, 0.093, CHROME, 16, 12);
@@ -375,10 +400,14 @@ pub fn boat_pose(ship: Vec4, t: f32) -> (Vec3, Quat) {
     let p = vec3(ship.x, 0., ship.y);
     let f = forward(ship.z);
     let right = f.cross(Vec3::Y);
-    let pitch = (wave(p + f * 2., t) - wave(p - f * 2., t)) * 0.21 + 0.007 * ship.w;
+    let bow = wave(p + f * 2.25, t);
+    let stern = wave(p - f * 2.25, t);
+    let pitch = (bow - stern) * 0.204
+        + 0.0051 * ship.w
+        + 0.033 * smooth(1., 7., ship.w) * (1. - smooth(7., 15., ship.w));
     let roll = (wave(p + right, t) - wave(p - right, t)) * 0.35;
     (
-        p + Vec3::Y * (wave(p, t) * 0.76 + 0.007 * ship.w.abs()),
+        p + Vec3::Y * (wave(p, t) * 0.47 + 0.173 * (bow + stern) + 0.0074 * ship.w.abs()),
         Quat::from_euler(EulerRot::YXZ, -ship.z, pitch, roll),
     )
 }

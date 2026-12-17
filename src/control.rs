@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::HashSet;
 pub struct Game {
+    pub helm: harbor::Helm,
     pub net: net::Session,
     pub play: play::Play,
     pub cine: bool,
@@ -78,6 +79,7 @@ impl Game {
         let feet = level(vec3(-1.83, 0., 2.));
         Self {
             net: Default::default(),
+            helm: Default::default(),
             play: play::Play::new(),
             cine: true,
             color: 1.045,
@@ -299,6 +301,24 @@ impl Game {
         }
     }
     pub fn board(&mut self) {
+        if !self.riding {
+            let near = (0..3)
+                .min_by(|&i, &j| {
+                    self.vessel_at(i)
+                        .pos()
+                        .distance(self.eye)
+                        .total_cmp(&self.vessel_at(j).pos().distance(self.eye))
+                })
+                .unwrap();
+            if self.vessel_at(near).pos().distance(self.eye) < 6.48 {
+                self.helm.fly = false;
+                if self.net.joined {
+                    self.net.seat_at(true, near);
+                    return;
+                }
+                self.locate_ship(near);
+            }
+        }
         if self.net.joined {
             if self.riding || vessel(self).pos().distance(self.eye) < 5.22 {
                 self.net.seat_cmd(!self.riding)
@@ -312,7 +332,7 @@ impl Game {
             return;
         }
         let o = vessel(self).pos();
-        if !self.riding && o.distance(self.eye) > 5.2 {
+        if !self.riding && o.distance(self.eye) > 6.48 {
             return;
         }
         self.from = self.eye;
@@ -323,6 +343,10 @@ impl Game {
             self.feet = o + forward(self.ship.z).cross(Vec3::Y) * 2.57 - Vec3::Y * 1.27;
             self.feet.y = self.feet.y.max(ground(self.feet));
             self.swim = self.feet.y < -1.;
+            if (o.x - 8.92).abs() < 1.5 && (-21.4..-2.4).contains(&o.z) {
+                self.feet = vec3(4.18, 0.73, o.z);
+                self.swim = false
+            }
             self.ship.w *= 0.12;
         } else {
             self.yaw = self.ship.z;
@@ -334,6 +358,7 @@ impl Game {
     }
     pub fn tick(&mut self, dt: f32, blocks: &collision::Field) {
         self.play_tick(dt);
+        self.navigate(dt);
         self.zoom +=
             ((if self.chase { self.aim_zoom } else { 0. }) - self.zoom) * (1. - (-dt * 10.).exp());
         if self.zoom < 0.001 {
@@ -379,9 +404,11 @@ impl Game {
         if self.riding && pilot {
             let dir = if self.ship.w < -0.2 { -1. } else { 1. };
             self.rudder += (b - self.rudder) * (1. - (-dt * 6.4).exp());
-            let turn = self.rudder * dt * (0.44 + 0.96 * smooth(0., 6., self.ship.w.abs())) * dir;
+            let turn = self.rudder * dt * (0.21 + 0.98 * smooth(0.1, 6., self.ship.w.abs())) * dir;
             self.ship.z += turn;
-            self.yaw += turn;
+            if self.chase == self.helm.orbit {
+                self.yaw += turn;
+            }
             let throttle = if a > 0. { 8.9 } else { 5.2 };
             self.ship.w += (a * throttle
                 - self.ship.w * (0.34 + 0.016 * self.ship.w.abs() + jump * 2.95))
@@ -394,9 +421,14 @@ impl Game {
         }
         if pilot && self.ship.w.abs() > 0.005 {
             let dir = forward(self.ship.z);
-            let p = vessel(self).pos() + dir * self.ship.w * dt;
-            let hit =
-                p.x.abs() > 780. || p.z.abs() > 780. || blocks.hull_hits(p, dir, skiff(self).pos());
+            self.helm.drift +=
+                (-self.rudder * self.ship.w * 0.112 - self.helm.drift) * (1. - (-dt * 4.8).exp());
+            let p = vessel(self).pos()
+                + (dir * self.ship.w + dir.cross(Vec3::Y) * self.helm.drift) * dt;
+            let hit = p.x.abs() > 780.
+                || p.z.abs() > 780.
+                || blocks.hull_hits(p, dir, skiff(self).pos())
+                || self.contacts(p, dir);
             if !hit {
                 self.ship.x = p.x;
                 self.ship.y = p.z;
@@ -419,6 +451,24 @@ impl Game {
                 let good = blocks.camera(center, target);
                 target = good + Vec3::Y * (0.233 * (target - good).length())
             }
+        } else if self.helm.fly && self.is_owner() {
+            self.swim = false;
+            self.grounded = false;
+            self.duck = 0.;
+            self.stir = 0.;
+            self.stride = 0.;
+            let speed = (6.8 + 7.2 * sprint) * [1., 1.5, 2., 3.][self.helm.speed];
+            let wish =
+                (a * self.dir() + side * b + Vec3::Y * (jump - down)).clamp_length_max(1.) * speed;
+            self.vel = self.vel.lerp(wish, 1. - (-dt * 9.).exp());
+            self.feet =
+                (self.feet + dt * self.vel).clamp(vec3(-780., -4., -780.), vec3(780., 116., 780.));
+            self.feet.y = self
+                .feet
+                .y
+                .max(blocks.surface(self.feet, 0.21, 1.78))
+                .max(0.15);
+            target = self.feet + Vec3::Y * 1.685;
         } else {
             let g = blocks.surface(self.feet, 0.205, 1.79 - self.duck * 0.55);
             let was_swimming = self.swim;
@@ -435,6 +485,11 @@ impl Game {
                 2.64 + 1.52 * sprint
             } else {
                 (3.36 + 3.21 * sprint) * (1. - self.duck * 0.57)
+            };
+            let speed = if self.helm.speed > 0 && self.is_owner() {
+                speed * [1., 1.5, 2., 3.][self.helm.speed]
+            } else {
+                speed
             };
             let mut wish = (f * a + side * b).normalize_or_zero() * speed;
             if self.swim {
@@ -482,7 +537,12 @@ impl Game {
             let mut p = self.feet + self.vel * dt;
             p.x = p.x.clamp(-790., 790.);
             p.z = p.z.clamp(-790., 790.);
-            for (ins, rad, half) in [(vessel(self), 1.27, 2.28), (skiff(self), 0.88, 1.37)] {
+            for (ins, rad, half) in [
+                (self.vessel_at(0), 1.27, 2.28),
+                (self.vessel_at(1), 1.27, 2.28),
+                (self.vessel_at(2), 1.27, 2.28),
+                (skiff(self), 0.88, 1.37),
+            ] {
                 let o = ins.pos();
                 if p.y < o.y - 2.12 || p.y > o.y + 0.65 {
                     continue;
