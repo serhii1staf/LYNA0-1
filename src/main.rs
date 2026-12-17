@@ -10,6 +10,7 @@ use std::{
 mod heroes;
 mod mesh;
 mod net;
+mod play;
 use mesh::*;
 mod world;
 use world::*;
@@ -87,8 +88,25 @@ impl App {
                     .unwrap()
                     .subsec_nanos()
             );
-            let names = ["Мая", "Лев", "Искра", "Дана", "Лука", "Вал", "Мирон"];
-            let count = if std::env::args().any(|a| a == "--eight") {
+            let names = [
+                "Мая",
+                "Лев",
+                "Искра",
+                "Дана",
+                "Лука",
+                "Вал",
+                "Мирон",
+                "Зара",
+                "Марк",
+                "Ева",
+                "Денис",
+                "Нина",
+                "Илья",
+                "Лина",
+            ];
+            let count = if std::env::args().any(|a| a == "--fifteen") {
+                14
+            } else if std::env::args().any(|a| a == "--eight") {
                 7
             } else {
                 3
@@ -99,13 +117,16 @@ impl App {
                 other.avatar = (6 + j) % 12;
                 if j >= 3 {
                     let p = level(vec3(
-                        -2.5 + (j as f32 - 3.) * 1.45,
+                        -2.5 + ((j - 3) % 5) as f32 * 0.38 - ((j - 3) / 5) as f32 * 1.63,
                         0.,
-                        -6.4 + (j as f32 - 3.) * 2.02,
+                        -6.4 + ((j - 3) % 5) as f32 * 1.91,
                     ));
                     other.feet = p;
                     other.eye = p + Vec3::Y * 1.685;
                     other.yaw = 0.91;
+                    if j % 3 == 0 {
+                        other.play.em = 2
+                    }
                 }
                 other.net.room = room.clone();
                 other.net.start();
@@ -150,7 +171,10 @@ impl App {
             buf.last().unwrap()
         ));
         if self.s.auto && !self.check {
-            let max = [0.8, 0.93, 1.08, 1.09, 1.0][self.s.quality];
+            let mut max: f32 = [0.8, 0.93, 1.08, 1.09, 1.0][self.s.quality];
+            if self.s.net.others.len() >= 8 {
+                max = max.min(1.);
+            }
             if p95 > 16.89 || avg > 16.49 {
                 self.s.scale = (self.s.scale - 0.05).max(0.61).min(max)
             } else if p95 < 13.73 && self.s.scale < max {
@@ -185,6 +209,9 @@ impl EventHandler for App {
             let s = &mut self.s;
             s.multiplayer(dt);
             for o in &mut self.crew {
+                if o.play.em != 0 {
+                    o.play.et = (o.play.et + dt) % 6.2;
+                }
                 o.multiplayer(dt)
             }
             if self.frame % 30 == 0 {
@@ -317,6 +344,9 @@ impl EventHandler for App {
             self.s.ship = vec4(9., -11., 2.36, 0.);
             let elapsed = self.s.time;
             self.s.pose(n);
+            if n >= 32 {
+                self.s.showcase(n);
+            }
             if n == 3 && self.frame % frames > 0 {
                 self.s.time = elapsed;
             }
@@ -350,7 +380,18 @@ impl EventHandler for App {
             }
         }
         if !self.check {
+            let was_online = self.s.net.joined;
             self.s.multiplayer(dt);
+            if !was_online
+                && self.s.net.joined
+                && self.s.pause
+                && self.s.page == 4
+                && self.s.net.editing == 0
+            {
+                self.s.set_pause(false);
+                self.locked = true;
+                self.samples.clear()
+            }
             if !self.s.pause {
                 self.s.notice()
             }
@@ -369,15 +410,11 @@ impl EventHandler for App {
             self.s.fx = 0;
         }
         unsafe {
-            if (self.s.pause
-                || self.s.net.board
-                || self.s.nearby >= 0
-                || (1..=2).contains(&self.s.quest))
-                && self.s.menu_dirty
-            {
+            if (self.s.pause || self.s.has_overlay()) && self.s.menu_dirty {
                 self.s.menu(self.r.menu, w, h)
             }
             let hud = self.photo && !self.s.pause;
+            self.s.play.hide = hud;
             let (stage, nearby, blend) = (self.s.quest, self.s.nearby, self.s.blend);
             if hud {
                 self.s.quest = 0;
@@ -385,6 +422,7 @@ impl EventHandler for App {
                 self.s.blend = 0.;
             }
             self.r.paint(&self.s, w, h, self.frame);
+            self.s.play.hide = false;
             if hud {
                 self.s.quest = stage;
                 self.s.nearby = nearby;
@@ -462,7 +500,7 @@ impl EventHandler for App {
                 self.stats();
                 let _ = std::fs::create_dir_all("checks");
                 gpu::screenshot(w, h, &format!("checks/view{}.png", n));
-                if n == (if self.bench { 22 } else { 31 }) {
+                if n == (if self.bench { 22 } else { 37 }) {
                     window::quit()
                 }
             }
@@ -495,7 +533,13 @@ impl EventHandler for App {
                         net.room.pop();
                     }
                 }
-                K::Enter | K::Escape => net.finish(k == K::Enter),
+                K::Enter | K::Escape => {
+                    let idx = net.editing;
+                    net.finish(k == K::Enter);
+                    if k == K::Enter {
+                        self.s.selected = if idx == 1 { 1 } else { 3 }
+                    }
+                }
                 _ => (),
             }
             self.s.menu_dirty = true;
@@ -505,6 +549,21 @@ impl EventHandler for App {
             return;
         }
         let s = &mut self.s;
+        if s.play.wheel {
+            if k == K::Escape {
+                s.play.wheel = false;
+                s.menu_dirty = true
+            }
+            for (j, key) in [K::Key1, K::Key2, K::Key3, K::Key4, K::Key5, K::Key6]
+                .into_iter()
+                .enumerate()
+            {
+                if k == key {
+                    s.gesture(j as u8 + 1);
+                }
+            }
+            return;
+        }
         match k {
             K::Escape if s.talk >= 0 => {
                 s.talk = -1;
@@ -537,6 +596,20 @@ impl EventHandler for App {
                 s.menu_key(k);
                 self.locked = !s.pause;
             }
+            K::R if s.play.act == 0 => {
+                s.play.wheel = true;
+                s.play.pick = 0;
+                s.play.cursor = Vec2::ZERO;
+                s.net.board = false;
+                s.menu_dirty = true;
+                s.keys.clear();
+                self.capture()
+            }
+            K::F | K::G => {
+                s.prepare(if k == K::F { 1 } else { 2 });
+                self.capture()
+            }
+            K::F7 => s.arena(),
             K::E => s.interaction(),
             K::F5 => s.visit(),
             K::V if !s.riding => s.chase = !s.chase,
@@ -581,6 +654,15 @@ impl EventHandler for App {
         }
     }
     fn key_up_event(&mut self, k: K, _: KeyMods) {
+        if k == K::R && self.s.play.wheel {
+            self.s.gesture(self.s.play.pick)
+        }
+        if k == K::F {
+            self.s.release(1)
+        }
+        if k == K::G {
+            self.s.release(2)
+        }
         if k == K::Tab {
             self.s.net.board = false;
             self.s.menu_dirty = true
@@ -592,10 +674,18 @@ impl EventHandler for App {
         if s.talk >= 0 || s.pause || !s.focus || self.check || !self.locked {
             return;
         }
+        if s.play.wheel {
+            let old = s.play.pick;
+            s.play.radial(dx, dy);
+            if old != s.play.pick {
+                s.menu_dirty = true
+            }
+            return;
+        }
         s.yaw += dx * 0.00205 * s.mouse;
         s.pitch = (s.pitch - dy * 0.00205 * s.mouse).clamp(-1.46, 1.42);
         if s.chase {
-            s.pitch = s.pitch.clamp(-0.75, 0.11);
+            s.pitch = s.pitch.clamp(-0.83, 0.52);
         }
     }
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
@@ -622,7 +712,10 @@ impl EventHandler for App {
     }
     fn mouse_wheel_event(&mut self, _: f32, y: f32) {
         if !self.s.pause && self.s.talk < 0 && !self.check && !self.drive {
-            self.s.wheel(y)
+            if !self.s.play.wheel {
+                self.s.play.comeback = false;
+                self.s.wheel(y)
+            }
         }
         if self.s.pause && (self.s.page == 1 || self.s.page == 2) {
             self.s.action(if y > 0. { 1 } else { -1 })
@@ -634,6 +727,8 @@ impl EventHandler for App {
     }
     fn window_minimized_event(&mut self) {
         if !self.check {
+            self.s.play.wheel = false;
+            self.s.play.act = 0;
             self.s.focus = false;
             self.s.net.board = false;
             self.s.menu_dirty = true;
@@ -678,7 +773,7 @@ fn main() {
             medium: *include_bytes!("../native/icon32.rgba"),
             big: *include_bytes!("../native/icon64.rgba"),
         }),
-        window_title: "Лагуна  III   •   Архипелаг".into(),
+        window_title: "Лагуна  IV   •   Архипелаг".into(),
         window_width: w,
         window_height: w * 9 / 16,
         high_dpi: true,
@@ -697,7 +792,7 @@ mod tests {
         static WORLD: std::sync::OnceLock<World> = std::sync::OnceLock::new();
         WORLD.get_or_init(|| {
             if !std::path::Path::new("data").exists() {
-                let p = ["../Laguna3", "../../outputs/Laguna3"]
+                let p = ["../Laguna4", "../../outputs/Laguna4"]
                     .into_iter()
                     .find(|p| std::path::Path::new(p).join("data").exists())
                     .expect("put Laguna/data next to the source directory");
@@ -705,6 +800,141 @@ mod tests {
             }
             World::make()
         })
+    }
+    #[test]
+    fn target_range_actions() {
+        let field = &scene().blocks;
+        let mut s = Game::new();
+        s.arena();
+        for (k, total) in [(1, 6), (2, 11)] {
+            s.prepare(k);
+            for _ in 0..51 {
+                s.tick(1. / 120., field)
+            }
+            assert_eq!(s.play.act, k);
+            s.release(k);
+            for _ in 0..137 {
+                s.tick(1. / 120., field)
+            }
+            assert_eq!(s.play.score, total);
+            assert_eq!(s.play.ammo, 2);
+        }
+        s.feet = play::spot(4) - Vec3::Y * 0.145;
+        for _ in 0..4 {
+            s.tick(1. / 120., field)
+        }
+        assert_eq!(s.play.ammo, 3);
+        assert!(s.play.fruit[4] > 11.);
+        s.play.ammo = 0;
+        s.prepare(1);
+        assert_eq!(s.play.act, 0);
+    }
+    #[test]
+    fn character_poses() {
+        let _ = scene();
+        let mut s = Game::new();
+        s.arena();
+        for id in 0..12 {
+            s.avatar = id;
+            for em in 1..=6 {
+                s.gesture(em);
+                s.play.et = 1.37;
+                assert!(s.chase);
+                for far in [false, true] {
+                    let m = mesh::with_lod(far, || body(&s, true));
+                    assert!(!m.i.is_empty());
+                    assert!(
+                        m.v.iter().flatten().all(|n| n.is_finite()),
+                        "character {id} gesture {em}"
+                    );
+                    assert!(m.i.iter().all(|&i| (i as usize) < m.v.len()));
+                }
+                s.stop_gesture();
+                assert!(!s.chase)
+            }
+        }
+    }
+    #[test]
+    #[ignore = "requires deployed relay"]
+    fn remote_play() {
+        let field = &scene().blocks;
+        let room = format!(
+            "GAME{:X}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        );
+        let mut a = Game::new();
+        let mut b = Game::new();
+        for (s, n) in [(&mut a, "Аля"), (&mut b, "Лео")] {
+            s.arena();
+            s.net.name = n.to_string();
+            s.net.room = room.clone();
+            s.net.start()
+        }
+        let mut seen = false;
+        let mut hits = 0;
+        let mut prev = false;
+        let mut stage = 0;
+        for _ in 0..800 {
+            for s in [&mut a, &mut b] {
+                s.tick(0.016, field);
+                s.multiplayer(0.016);
+            }
+            if stage == 0 && a.net.others.len() == 1 && b.net.others.len() == 1 {
+                a.gesture(2);
+                stage = 1;
+            }
+            if stage == 1 && b.net.others.iter().any(|p| p.p.em == 2) && a.play.et > 0.6 {
+                seen = true;
+                a.prepare(1);
+                a.release(1);
+                stage = 2;
+            }
+            let now = b.play.blink[1] > 0.;
+            if now && !prev {
+                hits += 1
+            }
+            prev = now;
+            if stage == 2 && hits == 1 && a.net.score == 6 && a.play.delay <= 0. && !now {
+                a.prepare(2);
+                a.release(2);
+                stage = 3;
+            }
+            if stage == 3
+                && hits == 2
+                && a.net.score == 11
+                && b.net.others.iter().any(|p| p.p.score == 11)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16))
+        }
+        assert!(seen);
+        assert_eq!(hits, 2);
+        assert_eq!(a.net.score, 11);
+        assert!(b.net.others.iter().any(|p| p.p.score == 11));
+        a.net.seat_cmd(true);
+        for _ in 0..160 {
+            a.multiplayer(0.016);
+            if a.riding {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert!(a.riding);
+        a.arena();
+        let spot = a.feet;
+        for _ in 0..90 {
+            a.multiplayer(0.016);
+            a.tick(0.016, field);
+            assert!(!a.riding);
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert!(a.feet.distance(spot) < 0.32 && !a.net.leaving);
+        a.net.disconnect();
+        b.net.disconnect();
     }
     #[test]
     fn enter_village() {

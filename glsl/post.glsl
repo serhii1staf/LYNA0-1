@@ -55,7 +55,17 @@ void main(){
  col+=vec3(.048,.147,.203)*shaft*day*sat(1.-exp(-z*.12))*max(.08,v.y+.33);
  }
  if(any(isnan(col))||any(isinf(col)))col=max(nearC,vec3(.068));
+ if(!submerged&&grade.x>.5){
+   float haze=1.-exp(-.014*min(z,59.));
+   float sunward=max(dot(sun,normalize((invVP*vec4(uv*2.-1.,1.,1.)).xyz-cam*(invVP*vec4(uv*2.-1.,1.,1.)).w)),0.);
+   col+=vec3(1.,.784,.568)*day*haze*pow(sunward,16.)*.076;
+   col*=vec3(1.+grade.z*.097,1.+grade.z*.012,1.-grade.z*.088);
+ }
  col=pow(tone(max(vec3(0),col)*settings.y),vec3(.4545));
+ float luminance=dot(col,vec3(.2126,.7152,.0722));
+ col=mix(vec3(luminance),col,grade.y);
+ col+=grade.x*(col-.42)*(.084*(1.-smoothstep(.71,1.,luminance)));
+ col=clamp(col,0.,1.);
  col*=1.-.21*dot(uv-.5,uv-.5);
  if(settings.w==1.){
  vec4 layer=texture(ui,vec2(uv.x,1.-uv.y));

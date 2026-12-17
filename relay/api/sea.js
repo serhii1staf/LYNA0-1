@@ -4,7 +4,7 @@ import {WebSocketServer,WebSocket} from "ws"
 const server=createServer((req,res)=>{
  res.setHeader("Cache-Control","no-store")
  res.setHeader("Content-Type","application/json")
- res.end(JSON.stringify({game:"Laguna",version:3,slots:8}))
+ res.end(JSON.stringify({game:"Laguna",version:4,slots:15}))
 })
 const wss=new WebSocketServer({server,maxPayload:1024,perMessageDeflate:false})
 wss.on("connection",(ws,req)=>{

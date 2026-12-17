@@ -25,6 +25,11 @@ pub struct Player {
     pub seat: i32,
     pub body: [f32; 9],
     pub ping: u32,
+    pub score: u32,
+    pub em: u8,
+    pub et: f32,
+    pub act: u8,
+    pub wind: f32,
 }
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -34,6 +39,11 @@ pub struct Snapshot {
     players: Vec<Player>,
     boat: [f32; 4],
     echo: u64,
+    position: usize,
+    room: String,
+    k: u8,
+    o: [f32; 3],
+    v: [f32; 3],
 }
 pub struct Peer {
     pub p: Player,
@@ -42,6 +52,7 @@ pub struct Peer {
 pub enum Cmd {
     Motion(Player, [f32; 4]),
     Seat(bool),
+    Fire(u8, [f32; 3], [f32; 3]),
     Close,
 }
 struct Link {
@@ -49,9 +60,14 @@ struct Link {
     rx: Receiver<Snapshot>,
 }
 pub struct Session {
+    pub leaving: bool,
     pub name: String,
     pub room: String,
     pub status: String,
+    pub queue: usize,
+    pub code: String,
+    pub score: u32,
+    pub auto: bool,
     pub joined: bool,
     pub board: bool,
     pub editing: usize,
@@ -69,7 +85,12 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             name: String::new(),
+            leaving: false,
             room: "LAGUNA".into(),
+            queue: 0,
+            code: String::new(),
+            score: 0,
+            auto: false,
             status: "Одиночная игра".into(),
             joined: false,
             board: false,
@@ -89,7 +110,13 @@ impl Default for Session {
 fn wrap(v: f32) -> f32 {
     (v + PI).rem_euclid(TAU) - PI
 }
-fn exchange(name: String, room: String, rx: Receiver<Cmd>, tx: SyncSender<Snapshot>) {
+fn exchange(
+    name: String,
+    mut room: String,
+    mut auto: bool,
+    rx: Receiver<Cmd>,
+    tx: SyncSender<Snapshot>,
+) {
     let status = |msg: &str| {
         tx.try_send(Snapshot {
             t: msg.into(),
@@ -134,7 +161,7 @@ fn exchange(name: String, room: String, rx: Receiver<Cmd>, tx: SyncSender<Snapsh
         tcp.set_nodelay(true).ok();
         if socket
             .send(Message::text(
-                json!({"t":"join","v":3,"name":name,"room":room}).to_string(),
+                json!({"t":"join","v":4,"name":name,"room":room,"auto":auto}).to_string(),
             ))
             .is_err()
         {
@@ -155,6 +182,11 @@ fn exchange(name: String, room: String, rx: Receiver<Cmd>, tx: SyncSender<Snapsh
                         current = p;
                         boat = b;
                     }
+                    Ok(Cmd::Fire(k, o, v)) => {
+                        let _ = socket.send(Message::text(
+                            json!({"t":"fire","k":k,"o":o,"v":v}).to_string(),
+                        ));
+                    }
                     Ok(Cmd::Seat(on)) => {
                         restore = false;
                         let _ = socket.send(Message::text(json!({"t":"seat","on":on}).to_string()));
@@ -166,7 +198,7 @@ fn exchange(name: String, room: String, rx: Receiver<Cmd>, tx: SyncSender<Snapsh
                 break;
             }
             if last.elapsed() >= Duration::from_millis(48) {
-                let msg = json!({"t":"move","n":clock.elapsed().as_millis() as u64+1,"a":current.a,"body":current.body,"boat":boat,"ping":rtt});
+                let msg = json!({"t":"move","n":clock.elapsed().as_millis() as u64+1,"a":current.a,"em":current.em,"et":current.et,"act":current.act,"wind":current.wind,"body":current.body,"boat":boat,"ping":rtt});
                 if socket.send(Message::text(msg.to_string())).is_err() {
                     break;
                 }
@@ -186,8 +218,12 @@ fn exchange(name: String, room: String, rx: Receiver<Cmd>, tx: SyncSender<Snapsh
                         status("full");
                         return;
                     }
+                    if !world.room.is_empty() && matches!(world.t.as_str(), "world" | "queue") {
+                        auto = false;
+                        room.clone_from(&world.room)
+                    }
                     if world.t == "world" {
-                        if world.players.len() > 8 {
+                        if world.players.len() > 15 {
                             break;
                         }
                         if restore {
@@ -236,6 +272,10 @@ impl Session {
             let _ = link.tx.try_send(Cmd::Close);
         }
         self.joined = false;
+        self.leaving = false;
+        self.queue = 0;
+        self.score = 0;
+        self.code.clear();
         self.others.clear();
         self.ping = 0;
         self.seat = -1;
@@ -249,7 +289,7 @@ impl Session {
             self.edit(1);
             return;
         }
-        if self.room.len() < 3 {
+        if !self.auto && self.room.len() < 3 {
             self.status = "Код от 3 до 14 знаков".into();
             self.edit(2);
             return;
@@ -259,7 +299,9 @@ impl Session {
         let (tx, recv) = sync_channel(6);
         self.link = Some(Link { tx: send, rx: recv });
         let (n, r) = (self.name.clone(), self.room.clone());
-        thread::spawn(move || exchange(n, r, rx, tx));
+        let auto = self.auto;
+        let r = if auto { "BAY01".to_string() } else { r };
+        thread::spawn(move || exchange(n, r, auto, rx, tx));
     }
     pub fn edit(&mut self, i: usize) {
         self.editing = i;
@@ -290,6 +332,11 @@ impl Session {
         }
         if self.editing == 2 && self.room.len() < 14 && c.is_ascii_alphanumeric() {
             self.room.push(c.to_ascii_uppercase())
+        }
+    }
+    pub fn fire(&self, k: u8, o: Vec3, v: Vec3) {
+        if let Some(l) = &self.link {
+            let _ = l.tx.try_send(Cmd::Fire(k, o.to_array(), v.to_array()));
         }
     }
     pub fn seat_cmd(&self, on: bool) {
@@ -332,13 +379,22 @@ impl Game {
             return;
         }
         if self.net.last.elapsed().as_millis() > 29 {
+            let origin = if self.play.planted && !self.riding && !self.swim {
+                self.feet + Vec3::Y * (1.685 - 0.55 * self.duck)
+            } else {
+                self.eye
+            };
             let player = Player {
                 a: self.avatar,
+                em: self.play.em,
+                et: self.play.et,
+                act: self.play.act,
+                wind: self.play.wind,
                 body: [
-                    self.eye.x,
-                    self.eye.y,
-                    self.eye.z,
-                    self.yaw,
+                    origin.x,
+                    origin.y,
+                    origin.z,
+                    play::face(self),
                     self.pitch,
                     self.step,
                     self.stride,
@@ -355,11 +411,44 @@ impl Game {
         while let Some(w) = self.net.link.as_ref().and_then(|l| l.rx.try_recv().ok()) {
             let before = (self.net.joined, self.net.others.len(), self.net.seat);
             match w.t.as_str() {
+                "queue" => {
+                    if self.net.queue != w.position || self.net.joined {
+                        self.net.joined = false;
+                        self.net.queue = w.position;
+                        self.net.code = w.room;
+                        self.net.others.clear();
+                        self.net.seat = -1;
+                        self.net.status = format!("Очередь  ·  № {}", w.position);
+                        self.menu_dirty = true
+                    }
+                }
+                "fire" => {
+                    if (1..=2).contains(&w.k) {
+                        self.play
+                            .spawn(w.k, Vec3::from_array(w.o), Vec3::from_array(w.v), false);
+                    }
+                }
                 "world" => {
                     let Some(me) = w.players.iter().find(|p| p.id == w.id) else {
                         continue;
                     };
-                    let seat = me.seat;
+                    // A pre-teleport snapshot can arrive while the request to leave the boat is in flight.
+                    if me.seat < 0 {
+                        self.net.leaving = false;
+                    }
+                    let seat = if self.net.leaving { -1 } else { me.seat };
+                    if self.auto && w.players.len() > 8 {
+                        self.scale = self.scale.min(1.);
+                    }
+                    if !self.net.joined {
+                        self.net.code = w.room;
+                        self.net.queue = 0;
+                        self.toast(format!("В игре   ·   {}", self.net.code));
+                    }
+                    if self.net.score != me.score {
+                        self.menu_dirty = true
+                    }
+                    self.net.score = me.score;
                     self.net.ping = w.echo as u32;
                     self.net.boat = Vec4::from_array(w.boat);
                     if !self.net.joined || (seat >= 0 && self.net.seat != seat) {
@@ -397,18 +486,19 @@ impl Game {
                     }
                     if self.net.flash <= 0. {
                         self.net.status =
-                            format!("На связи   ·   {} / 8", self.net.others.len() + 1)
+                            format!("{}  ·  {} / 15", self.net.code, self.net.others.len() + 1)
                     }
                 }
                 "busy" => {
                     self.net.status = "Катер занят".into();
+                    self.toast("Все четыре места заняты".into());
                     self.net.flash = 3.;
                     self.menu_dirty = true
                 }
                 "full" | "offline" => {
                     self.net.disconnect();
                     self.net.status = if w.t == "full" {
-                        "В комнате уже 8 игроков"
+                        "Сервер переполнен"
                     } else {
                         "Нет связи с сервером"
                     }
@@ -451,6 +541,9 @@ impl Game {
             }
         }
         for q in &mut self.net.others {
+            if q.p.em > 0 {
+                q.p.et += dt
+            }
             let snap = (q.pose[0] - q.p.body[0]).abs() + (q.pose[2] - q.p.body[2]).abs() > 8.;
             for i in 0..9 {
                 let mut d = q.p.body[i] - q.pose[i];
@@ -510,7 +603,13 @@ impl Actor {
         }
         self.visible = true;
         self.gpu.set(&[transform]);
-        let interval = if seated && q.p.a <= 9 {
+        let interval = if q.p.em > 0 || q.p.act > 0 {
+            if dist < 400. {
+                14
+            } else {
+                32
+            }
+        } else if seated && q.p.a <= 9 {
             500
         } else if dist > 35. * 35. {
             84
@@ -532,6 +631,10 @@ impl Actor {
         self.last = Instant::now();
         let mut g = Game::new();
         g.time = s.time;
+        g.play.em = q.p.em;
+        g.play.et = q.p.et;
+        g.play.act = q.p.act;
+        g.play.wind = q.p.wind;
         g.hour = s.hour;
         g.ship = s.ship;
         g.rudder = s.rudder;
@@ -549,7 +652,7 @@ impl Actor {
             g.eye = g.seat();
             g.swim = false
         }
-        let mut m = body(&g, true);
+        let mut m = mesh::with_lod(!seated && dist > 8. * 8., || body(&g, true));
         if seated {
             let inv = transform.tr.inverse();
             for v in &mut m.v {

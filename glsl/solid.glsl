@@ -157,6 +157,16 @@ void main(){
  float hull=smoothstep(.456,.501,max(point.x,point.y+.315*point.x));albedo*=.97+.165*sin(length(point)*27.);
  albedo=mix(albedo*(.86+texture(noiseTex,uv*.822).a*.51),vec3(.69,.531,.285),hull);}
  if(id==27)albedo*=1.13;
+ if(id==39){
+ // Fibres follow the husk UVs, so the detail stays attached during the throw.
+ vec2 st=uv*vec2(2.,.125);
+ vec4 fibres=texture(noiseTex,st);
+ float grain=texture(noiseTex,uv*vec2(5.,.345)+.08*fibres.ba).r;
+ albedo*=vec3(.92,1.,1.09)*(.68+.51*fibres.g+.55*grain);
+ n=perturb(n,uv,vec2((grain-.5)*.37,(fibres.b-.5)*.13));
+ rough=.79;
+ }
+ if(id==40){rough=.38;albedo*=mix(vec3(.73,.82,.95),vec3(1.),smoothstep(-.85,.45,n.y));}
  vec3 alb=albedo*albedo;
  float oc=pass==1?1.:visibility(P,n);
  float nl=dot(n,sun);
@@ -167,12 +177,25 @@ void main(){
  amb*=mix(vec3(.91,.73,.75),vec3(1.),noon())*strength();
  amb+=vec3(.085,.061,.034)*(1.-hemi)*day;
  if(id==18)amb+=vec3(.17,.14,.12)*day;
+ if(grade.x>.5){
+ float beach=(1.-smoothstep(1.,8.,P.y))*smoothstep(-1.,.5,P.y);
+ amb+=vec3(.165,.114,.069)*strength()*beach*(1.-hemi)*(.45+.55*oc);
+ amb+=vec3(.012,.052,.061)*beach*(1.-oc);
+ if(leaf)amb+=vec3(.139,.204,.063)*max(-nl,0.)*oc*strength();
+ }
  vec3 indirect=amb*mix(.22,1.,ao);
  vec3 color=alb*(indirect+beam()*lit*oc)*(id==0?mix(.45,1.,ao):1.);
  if(leaf)color+=alb*vec3(.98,1.,.54)*pow(max(0.,dot(-v,sun)),3.)*oc*day;
  vec3 h=normalize(sun+v);
  float r=max(.035,rough*rough),d=sq(r)/(PI*sq(max(.0001,1.+sq(max(0.,dot(n,h)))*(sq(r)-1.))));
- if(id==38)color=mix(color,alb*(.69+.38*lit)*(.53+.47*strength()),.49);
+ if(id==38){
+ float rim=pow(1.-sat(dot(n,v)),3.);
+ color=mix(color,alb*(.46+.54*lit)*(.51+.49*strength()),.24);
+ float wrapLight=sat((nl+.48)/1.48);
+ color+=alb*(.125*wrapLight*oc + .045*hemi)*strength();
+ color*=.83+.17*sat(dot(n,v));
+ color+=grade.x*rim*(alb*.12+vec3(.046,.038,.016))*strength()*oc;
+ }
  float nv=sat(dot(n,v));
  vec3 F=mix(vec3(.037),alb,metal);
  vec3 spec=mix(F,vec3(1.),pow(1.-sat(dot(h,v)),5.));

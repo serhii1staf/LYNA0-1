@@ -2,6 +2,10 @@ use super::*;
 use std::collections::HashSet;
 pub struct Game {
     pub net: net::Session,
+    pub play: play::Play,
+    pub cine: bool,
+    pub color: f32,
+    pub heat: f32,
     pub zoom: f32,
     pub aim_zoom: f32,
     pub eye: Vec3,
@@ -74,6 +78,10 @@ impl Game {
         let feet = level(vec3(-1.83, 0., 2.));
         Self {
             net: Default::default(),
+            play: play::Play::new(),
+            cine: true,
+            color: 1.045,
+            heat: 0.36,
             zoom: 0.,
             aim_zoom: 1.,
             eye: feet + Vec3::Y * 1.687,
@@ -325,6 +333,7 @@ impl Game {
         self.riding = !self.riding;
     }
     pub fn tick(&mut self, dt: f32, blocks: &collision::Field) {
+        self.play_tick(dt);
         self.zoom +=
             ((if self.chase { self.aim_zoom } else { 0. }) - self.zoom) * (1. - (-dt * 10.).exp());
         if self.zoom < 0.001 {
@@ -443,8 +452,28 @@ impl Game {
                 self.vel = self.vel.lerp(wish, 1. - (-dt * 5.1).exp());
             } else {
                 wish.y = self.vel.y;
-                self.vel = self.vel.lerp(wish, 1. - (-dt * 12.).exp());
-                if jump > 0. && self.grounded {
+                let rate = if a == 0. && b == 0. {
+                    17.2
+                } else if self.grounded {
+                    13.8
+                } else {
+                    6.4
+                };
+                self.vel = self.vel.lerp(wish, 1. - (-dt * rate).exp());
+                if self.grounded {
+                    self.play.grace = 0.095
+                } else {
+                    self.play.grace = (self.play.grace - dt).max(0.)
+                }
+                if jump > 0. && !self.play.latch {
+                    self.play.buffer = 0.128
+                } else {
+                    self.play.buffer = (self.play.buffer - dt).max(0.)
+                }
+                self.play.latch = jump > 0.;
+                if self.play.buffer > 0. && self.play.grace > 0. {
+                    self.play.buffer = 0.;
+                    self.play.grace = 0.;
                     self.vel.y = 5.3 * self.jump.sqrt();
                     self.grounded = false;
                 }
@@ -476,15 +505,28 @@ impl Game {
                 p.y = y - 0.97;
                 self.vel.y = self.vel.y.max(0.)
             }
+            let actual = (p - self.feet).xz() / dt.max(0.0001);
             self.feet = p;
-            let movement = self.vel.xz().length();
+            let movement = actual.length().min(speed);
+            let initial_pose = !self.play.planted;
+            self.play.planted = true;
+            let heading = if movement > 0.205 && self.chase && !self.swim && self.play.act == 0 {
+                actual.x.atan2(-actual.y)
+            } else {
+                self.yaw
+            };
+            if initial_pose {
+                self.play.heading = heading;
+            }
+            let turn = (heading - self.play.heading + PI).rem_euclid(TAU) - PI;
+            self.play.heading += turn * (1. - (-dt * 14.).exp());
             self.stride += ((movement / speed).min(1.) - self.stride) * (1. - (-dt * 9.).exp());
             let old = self.step;
             self.step += dt
                 * if self.swim {
                     self.stride * 3.76
                 } else {
-                    movement * 2.94
+                    movement * (3.26 - 0.79 * sprint)
                 };
             if (self.step / PI).floor() > (old / PI).floor()
                 && (self.grounded && !self.swim && !und)
@@ -510,11 +552,11 @@ impl Game {
             let bob = if self.swim {
                 0.
             } else {
-                self.bob * self.stride * (2. * self.step).sin() * 0.036
+                self.bob * self.stride * (2. * self.step).sin() * 0.024
             };
             target = p
                 + Vec3::Y * (1.685 - 0.55 * self.duck + bob)
-                + side * (self.step.sin() * 0.021 * self.stride);
+                + side * (self.step.sin() * 0.014 * self.stride);
             if self.transit <= 0. {
                 target.y = self.eye.y + (target.y - self.eye.y) * (1. - (-dt * 23.).exp());
             }

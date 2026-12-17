@@ -1,6 +1,6 @@
 [package]
 name = "Laguna"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 [dependencies]
 miniquad = "=0.4.11"
@@ -15,5 +15,3 @@ serde_json="1"
 opt-level = 3
 debug = false
 strip = true
-
-

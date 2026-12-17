@@ -1,4 +1,14 @@
 use super::*;
+thread_local! {static COARSE:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};}
+pub fn reduced() -> bool {
+    COARSE.get()
+}
+pub fn with_lod<T>(coarse: bool, make: impl FnOnce() -> T) -> T {
+    let prev = COARSE.replace(coarse);
+    let val = make();
+    COARSE.set(prev);
+    val
+}
 #[derive(Default, Clone)]
 pub struct Mesh {
     pub v: Vec<[f32; 12]>,
@@ -17,6 +27,11 @@ impl Mesh {
         m: i32,
         f: impl Fn(f32, f32) -> (Vec3, Vec3, Vec3),
     ) {
+        let (nx, ny) = if reduced() {
+            ((nx / 2).max(7).min(nx), (ny / 2).max(5).min(ny))
+        } else {
+            (nx, ny)
+        };
         let start = self.v.len() as u32;
         for j in 0..=ny {
             for i in 0..=nx {

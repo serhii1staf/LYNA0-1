@@ -13,6 +13,7 @@ struct Globals {
     ship: Vec4,
     travel: Vec4,
     settings: Vec4,
+    grade: Vec4,
     tracks: [Vec4; 24],
     trail: [Vec4; 24],
 }
@@ -44,9 +45,10 @@ pub struct Renderer {
     pub menu: u32,
     pub blocks: collision::Field,
     pub dynamic: Gpu,
+    pub items: Gpu,
     pub glass: Gpu,
     pub actor: Gpu,
-    pub peers: [net::Actor; 7],
+    pub peers: [net::Actor; 14],
     pub parts: [Gpu; 3],
 }
 pub fn in_view(vp: Mat4, p: Vec3, r: f32) -> bool {
@@ -166,6 +168,7 @@ impl Renderer {
             mirror: Target::new(640, 360, false),
             opaque: Target::new(1280, 720, false),
             frame: Target::new(1280, 720, false),
+            items: Gpu::new(&Mesh::default()),
             dynamic: Gpu::new(&Mesh::default()),
             glass: Gpu::new(&glass()),
             actor: Gpu::new(&Mesh::default()),
@@ -310,6 +313,7 @@ impl Renderer {
         if pass == 0 {
             self.dynamic.draw(1);
         }
+        self.items.draw(1);
         self.parts[0].draw(1);
         self.parts[1].draw(1);
         for a in &self.peers {
@@ -331,6 +335,9 @@ impl Renderer {
             model.time = s.time;
             model.avatar = s.avatar;
             model.hour = 16.3;
+            model.cine = s.cine;
+            model.heat = s.heat;
+            model.color = s.color;
             model.yaw = PI * 0.5
                 + if s.avatar == 10 {
                     1.14
@@ -360,6 +367,7 @@ impl Renderer {
         if self.mirror.w != mw {
             self.mirror = Target::new(mw, mw * 9 / 16, false)
         }
+        self.items.upload(&play::objects(s));
         self.dynamic.upload(&details::activity(s));
         self.glass.set(&[vessel(s)]);
         self.parts[0].set(&[vessel(s)]);
@@ -410,6 +418,7 @@ impl Renderer {
             0.5 - off.z,
         )) * lm;
         let mut g = Globals {
+            grade: vec4(if s.cine { 1. } else { 0. }, s.color, s.heat, 0.),
             tracks: s.tracks,
             trail: s.trail,
             vp,
@@ -441,7 +450,7 @@ impl Renderer {
                 s.blend,
                 if preview {
                     2.
-                } else if !s.pause && (s.net.board || s.nearby >= 0 || (1..=2).contains(&s.quest)) {
+                } else if !s.pause && s.has_overlay() {
                     1.
                 } else {
                     0.

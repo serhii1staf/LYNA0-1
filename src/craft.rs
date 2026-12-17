@@ -436,7 +436,13 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
     };
     let ride = s.riding;
     let swim = s.swim && !ride;
-    let y = if ride { s.ship.z } else { s.yaw };
+    let y = if ride {
+        s.ship.z
+    } else if head {
+        play::face(s)
+    } else {
+        s.yaw
+    };
     let f = forward(y);
     let right = f.cross(Vec3::Y);
     let up = Vec3::Y;
@@ -699,7 +705,7 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
     });
     for side in [-1., 1.] {
         let swing = s.step.sin() * side * s.stride;
-        let lift = swing.max(0.);
+        let lift = (s.step.cos() * side).max(0.) * s.stride;
         let upper = hip + right * (side * 0.1);
         let knee = upper
             + f * if ride {
@@ -785,6 +791,20 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
             elbow + f * (0.225 - 0.205 * swing + s.stride * 0.055) + right * side * 0.023
                 - up * (0.253 - 0.109 * s.stride)
         };
+        let frame = Quat::from_rotation_y(-y);
+        let (eq, hq) = play::arm(
+            s,
+            side,
+            frame.inverse() * (shoulder - anchor),
+            frame.inverse() * (elbow - anchor),
+            frame.inverse() * (hand - anchor),
+            true,
+        );
+        let elbow = anchor + frame * eq;
+        let hand = anchor + frame * hq;
+        if side > 0. {
+            play::held(s, &mut g, hand, f)
+        }
         skinseg(&mut g, shoulder, elbow, 0.076, 0.056, skin);
         skinseg(
             &mut g,
@@ -855,6 +875,18 @@ pub fn diver(s: &Game, head: bool) -> Mesh {
                 12,
                 5,
             );
+        }
+    }
+    if head && s.play.em != 0 {
+        let (ofs, spin) = play::beat(s);
+        let frame = Quat::from_rotation_y(-y);
+        let pivot = hip;
+        let rotation = frame * spin * frame.inverse();
+        for v in &mut g.v {
+            let p = pivot + frame * ofs + rotation * (Vec3::from_slice(&v[..3]) - pivot);
+            let normal = rotation * Vec3::from_slice(&v[3..6]);
+            v[..3].copy_from_slice(&p.to_array());
+            v[3..6].copy_from_slice(&normal.to_array())
         }
     }
     g

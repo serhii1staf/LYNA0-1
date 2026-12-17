@@ -1,8 +1,8 @@
 use super::*;
 use fontdue::{Font, FontSettings};
 use std::sync::OnceLock;
-const TABS: [&str; 5] = ["Маршрут", "Графика", "Игра", "Герой", "Сеть"];
-const N: [usize; 5] = [7, 7, 7, 12, 4];
+const TABS: [&str; 5] = ["Маршрут", "Видео", "Игра", "Герой", "Сеть"];
+const N: [usize; 5] = [9, 10, 7, 12, 5];
 const CYAN: [u8; 4] = [114, 230, 207, 255];
 const SNOW: [u8; 4] = [245, 250, 251, 255];
 const MUTE: [u8; 4] = [166, 190, 196, 255];
@@ -79,7 +79,7 @@ impl Canvas {
             }
         }
     }
-    fn text(&mut self, x: i32, y: i32, size: f32, c: [u8; 4], s: &str, bold: bool, right: bool) {
+    fn font(bold: bool) -> &'static Font {
         static F: [OnceLock<Font>; 2] = [OnceLock::new(), OnceLock::new()];
         let font = F[bold as usize].get_or_init(|| {
             let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:/Windows".to_string());
@@ -89,7 +89,72 @@ impl Canvas {
                 .unwrap();
             Font::from_bytes(d, FontSettings::default()).unwrap()
         });
+        font
+    }
+    fn text_size(&self, size: f32, s: &str, bold: bool) -> f32 {
+        let f = Self::font(bold);
+        s.chars()
+            .map(|c| f.metrics(c, (size * self.k).round()).advance_width)
+            .sum()
+    }
+    fn center(&mut self, x: i32, y: i32, sz: f32, c: [u8; 4], s: &str, b: bool) {
+        let width = self.text_size(sz, s, b);
+        self.text(
+            x - (width * 0.5 / self.k).round() as i32,
+            y,
+            sz,
+            c,
+            s,
+            b,
+            false,
+        )
+    }
+    fn figure(&mut self, x: i32, y: i32, j: usize, c: [u8; 4]) {
+        let arm = [
+            (-20, 2, 14, -27),
+            (-19, 9, 24, -31),
+            (-4, -16, 4, -16),
+            (-28, -7, 30, -14),
+            (-23, -29, 22, -29),
+            (-23, -19, 23, 4),
+        ][j];
+        let mut dot = |a: i32, b: i32, r: i32| {
+            for i in -r..=r {
+                for l in -r..=r {
+                    if i * i + l * l <= r * r {
+                        self.rect(x + a + i, y + b + l, 1, 1, c)
+                    }
+                }
+            }
+        };
+        dot(0, -23, 7);
+        let mut line = |a: i32, b: i32, u: i32, v: i32, r: i32| {
+            for t in 0..=26 {
+                dot(a + (u - a) * t / 26, b + (v - b) * t / 26, r)
+            }
+        };
+        line(0, -11, 0, 8, 5);
+        for d in [-1, 1] {
+            line(
+                0,
+                -10,
+                if d < 0 { arm.0 } else { arm.2 },
+                if d < 0 { arm.1 } else { arm.3 },
+                3,
+            );
+            line(
+                0,
+                8,
+                d * if j == 3 { 24 } else { 13 },
+                if (j == 4 || j == 5) && d < 0 { 11 } else { 27 },
+                3,
+            )
+        }
+    }
+    fn text(&mut self, x: i32, y: i32, size: f32, c: [u8; 4], s: &str, bold: bool, right: bool) {
+        let font = Self::font(bold);
         let px = (size * self.k).round();
+
         let mut left = x as f32 * self.k + self.x as f32;
         if right {
             left -= s
@@ -158,7 +223,13 @@ impl Game {
     pub fn switch(&mut self, p: usize) {
         self.page = p;
         self.menu_dirty = true;
-        self.selected = if p == 3 { (self.avatar + 7) % 12 } else { 0 };
+        self.selected = if p == 3 {
+            (self.avatar + 7) % 12
+        } else if p == 4 && !self.net.name.is_empty() && !self.net.active() {
+            1
+        } else {
+            0
+        };
     }
     pub fn select_at(&mut self, u: f32, v: f32) -> Option<i32> {
         let (w, h) = window::screen_size();
@@ -170,7 +241,7 @@ impl Game {
         if (108.0..171.).contains(&dy) {
             return Some(100 + ((dx - 30.) / 116.8) as i32);
         }
-        let rh = if self.page == 3 { 33. } else { 56. };
+        let rh = [44., 40., 56., 33., 56.][self.page];
         if !(191.0..(191. + N[self.page] as f32 * rh)).contains(&dy) {
             return None;
         }
@@ -194,6 +265,16 @@ impl Game {
         match (self.page, self.selected) {
             (0, 0) => self.set_pause(false),
             (0, 6) => {
+                self.arena();
+                self.set_pause(false)
+            }
+            (0, 7) => {
+                self.switch(4);
+                if self.net.name.is_empty() {
+                    self.net.edit(1)
+                }
+            }
+            (0, 8) => {
                 self.save();
                 window::quit()
             }
@@ -246,6 +327,9 @@ impl Game {
             (1, 4) => self.gamma = (self.gamma + 0.05 * f).clamp(0.6, 1.45),
             (1, 5) => self.fov = (self.fov + 0.03491 * f).clamp(0.82, 1.55),
             (1, 6) => self.toggle_full(),
+            (1, 7) => self.cine = !self.cine,
+            (1, 8) => self.heat = (self.heat + f * 0.1).clamp(-1., 1.),
+            (1, 9) => self.color = (self.color + f * 0.05).clamp(0.5, 1.45),
             (2, 0) => self.hour = (self.hour + 0.25 * f).rem_euclid(24.),
             (2, 1) => {
                 let list = [0., 0.25, 1., 3.];
@@ -272,29 +356,46 @@ impl Game {
                     }
                 }
             }
-            (4, 0) | (4, 1) => {
+            (4, 0) | (4, 2) => {
                 if !self.net.active() {
-                    self.net.edit(self.selected + 1)
+                    self.net.edit(if self.selected == 0 { 1 } else { 2 })
                 }
             }
-            (4, 2) => {
+            (4, 1) | (4, 3) => {
                 if self.net.active() {
-                    self.net.disconnect()
+                    if self.selected == 1 {
+                        self.net.disconnect();
+                        if self.riding {
+                            self.reset()
+                        }
+                    } else {
+                        self.arena();
+                        self.set_pause(false)
+                    }
                 } else {
                     if self.riding {
                         self.reset()
                     }
+                    self.net.auto = self.selected == 1;
                     self.net.start();
                     if self.net.active() {
                         self.net.profile()
                     }
                 }
             }
-            (4, 3) => self.set_pause(false),
+            (4, 4) => self.set_pause(false),
             _ => (),
         }
     }
     pub fn reset(&mut self) {
+        self.play.wheel = false;
+        self.play.act = 0;
+        self.stop_gesture();
+        self.play.planted = false;
+        self.play.buffer = 0.;
+        self.play.grace = 0.;
+        self.play.latch = false;
+        self.play.at_range = false;
         let g = Self::new();
         self.eye = g.eye;
         self.feet = g.feet;
@@ -303,6 +404,7 @@ impl Game {
         if !self.net.joined {
             self.ship = g.ship
         } else if self.riding {
+            self.net.leaving = true;
             self.net.seat_cmd(false)
         }
         self.zoom = 0.;
@@ -329,6 +431,8 @@ impl Game {
     pub fn set_pause(&mut self, p: bool) {
         self.keys.clear();
         self.pause = p;
+        self.play.wheel = false;
+        self.play.act = 0;
         self.net.board = false;
         if p {
             self.selected = 0;
@@ -383,6 +487,9 @@ impl Game {
             self.fov,
             self.avatar as f32,
             self.quest as f32,
+            self.cine as u8 as f32,
+            self.heat,
+            self.color,
         ];
         let _ = std::fs::write("laguna.ini", options.map(|v| v.to_string()).join(" "));
     }
@@ -403,6 +510,11 @@ impl Game {
                 self.gamma = vals[6].clamp(0.6, 1.45);
                 self.hour = vals[7].rem_euclid(24.);
                 self.speed = vals[8].clamp(0., 3.);
+                if vals.len() >= 17 {
+                    self.cine = vals[14] > 0.;
+                    self.heat = vals[15].clamp(-1., 1.);
+                    self.color = vals[16].clamp(0.5, 1.45)
+                }
                 if vals.len() >= 14 {
                     self.jump = vals[9].clamp(0.75, 3.);
                     self.distance = vals[10].clamp(0.6, 1.6);
@@ -447,7 +559,7 @@ impl Game {
                 61,
                 16.,
                 CYAN,
-                "А Р Х И П Е Л А Г     /     III",
+                "А Р Х И П Е Л А Г     /     IV",
                 true,
                 true,
             );
@@ -470,6 +582,8 @@ impl Game {
                     ("Закат в пальмовой роще", "F3".into()),
                     ("За штурвалом катера", "F4".into()),
                     ("Деревня Тала", "F5".into()),
+                    ("Мишени на воде", "F7".into()),
+                    ("Играть онлайн", "F6".into()),
                     ("Выйти из игры", "".into()),
                 ],
                 1 => vec![
@@ -483,6 +597,9 @@ impl Game {
                     ("Экспозиция", pc(self.gamma)),
                     ("Угол обзора", format!("{:0.0}°", self.fov.to_degrees())),
                     ("Полный экран", yn(self.full)),
+                    ("Объёмное освещение", yn(self.cine)),
+                    ("Теплота света", pc(self.heat)),
+                    ("Насыщенность", pc(self.color)),
                 ],
                 2 => vec![
                     ("Время суток", format!("{:02}:{:02}", mins / 60, mins % 60)),
@@ -519,20 +636,42 @@ impl Game {
                         },
                     ),
                     (
+                        if self.net.queue > 0 {
+                            "Покинуть очередь"
+                        } else if self.net.active() {
+                            "Отключиться"
+                        } else {
+                            "Играть онлайн"
+                        },
+                        if self.net.active() || self.net.status != "Одиночная игра" {
+                            self.net.status.clone()
+                        } else {
+                            "Быстрый подбор".into()
+                        },
+                    ),
+                    (
                         "Код комнаты",
-                        format!(
-                            "{}{}",
-                            self.net.room,
-                            if self.net.editing == 2 { "│" } else { "" }
-                        ),
+                        if self.net.active() {
+                            self.net.code.clone()
+                        } else {
+                            format!(
+                                "{}{}",
+                                self.net.room,
+                                if self.net.editing == 2 { "│" } else { "" }
+                            )
+                        },
                     ),
                     (
                         if self.net.active() {
-                            "Отключиться"
+                            "К мишеням"
                         } else {
-                            "Подключиться"
+                            "Войти по коду"
                         },
-                        self.net.status.clone(),
+                        if self.net.active() {
+                            "F7".into()
+                        } else {
+                            "С друзьями".into()
+                        },
                     ),
                     ("Вернуться в игру", "Esc".into()),
                 ],
@@ -568,7 +707,7 @@ impl Game {
                 .collect(),
             };
             for (i, (title, value)) in rows.iter().enumerate() {
-                let h = if self.page == 3 { 33 } else { 56 };
+                let h = [44, 40, 56, 33, 56][self.page];
                 let y = 191 + i as i32 * h;
                 let base = y + h / 2 + 7;
                 let sel = self.selected == i;
@@ -587,11 +726,11 @@ impl Game {
                     false,
                 );
                 if self.page == 1 || self.page == 2 {
-                    a.text(424, y + 36, 28., MUTE, "‹", false, false);
-                    a.text(596, y + 36, 28., MUTE, "›", false, false);
+                    a.text(424, base, 26., MUTE, "‹", false, false);
+                    a.text(596, base, 26., MUTE, "›", false, false);
                     a.text(
                         575,
-                        y + 35,
+                        base,
                         18.,
                         if sel { CYAN } else { SNOW },
                         value,
@@ -612,20 +751,19 @@ impl Game {
             }
             if self.page == 4 {
                 for (j, line) in [
-                    "1   Введите имя и нажмите Enter.",
-                    "2   С друзьями укажите один и тот же код комнаты.",
-                    "3   Нажмите «Подключиться» и вернитесь в игру.",
-                    "Tab   Кто в комнате       F4   Занять место в катере",
+                    "Введите имя и нажмите Enter. Подбор найдёт сервер.",
+                    "Для игры с друзьями используйте общий код.",
+                    "Tab   Участники       F4   Катер       F7   Мишени",
                 ]
                 .iter()
                 .enumerate()
                 {
-                    a.text(44, 464 + j as i32 * 35, 18., MUTE, line, false, false)
+                    a.text(44, 504 + j as i32 * 35, 18., MUTE, line, false, false)
                 }
             }
             let info = match self.page {
                 4 => (
-                    "До восьми игроков  ·  Четыре места на катере",
+                    "До 15 игроков   ·   В катере четыре места",
                     "Видны имя, герой, положение и задержка связи.",
                 ),
                 1 => {
@@ -731,29 +869,145 @@ impl Game {
                 }
             }
         }
-        if self.net.board && !self.pause {
-            a.k = k.min(w as f32 / 680.);
-            a.x = (w - (620. * a.k) as i32) / 2;
-            a.y = (h as f32 * 0.046) as i32;
-            let count = self.net.others.len() + 1;
-            a.rect(0, 0, 620, 123 + count as i32 * 57, [4, 23, 31, 242]);
-            a.rect(0, 0, 620, 3, CYAN);
-            a.text(
-                23,
-                41,
-                23.,
-                SNOW,
-                &if self.net.joined {
-                    format!("{}     /     {} из 8", self.net.room, count)
+        if !self.pause && !self.net.board && !self.play.wheel {
+            a.k = k.min(w as f32 / 746.);
+            a.x = (w - (618. * a.k) as i32) / 2;
+            a.y = (h as f32 * 0.052) as i32;
+            if self.net.queue > 0 || self.play.notice > 0. {
+                let msg = if self.net.queue > 0 {
+                    format!(
+                        "{}   ·   Вы в очереди № {}     F6  Отменить",
+                        self.net.code, self.net.queue
+                    )
                 } else {
-                    "Одиночная игра".into()
+                    self.play.message.clone()
+                };
+                a.rect(0, 0, 618, 49, bg);
+                a.rect(0, 0, 4, 49, CYAN);
+                a.center(309, 32, 19., SNOW, &msg, true);
+            }
+            if (self.play.at_range || self.play.act > 0) && self.talk < 0 {
+                a.y = h - (92. * a.k) as i32;
+                a.rect(0, 0, 618, 65, bg);
+                a.rect(0, 0, 618, 2, CYAN);
+                a.text(
+                    20,
+                    28,
+                    18.,
+                    SNOW,
+                    &format!(
+                        "F   Кокосы  {} / 6        G   Копьё        R   Жесты",
+                        self.play.ammo
+                    ),
+                    true,
+                    false,
+                );
+                a.text(
+                    598,
+                    29,
+                    21.,
+                    gold,
+                    &format!("{} очк.", self.score()),
+                    true,
+                    true,
+                );
+                a.text(
+                    20,
+                    52,
+                    16.,
+                    MUTE,
+                    "Удерживайте для прицела и отпустите для броска",
+                    false,
+                    false,
+                );
+            }
+        }
+        if self.play.wheel && !self.pause {
+            a.k = (h as f32 / 676.).min(w as f32 / 600.).min(1.65);
+            a.x = w / 2;
+            a.y = h / 2;
+            let choice = self.play.pick;
+            let radius = (241. * a.k).ceil() as i32;
+            for v in -radius..=radius {
+                for u in -radius..=radius {
+                    let p = vec2(u as f32, v as f32) / a.k;
+                    let r = p.length();
+                    if r > 240. || r > 89. && r < 97. {
+                        continue;
+                    }
+                    let sector = (p.x.atan2(-p.y) / TAU * 6.).rem_euclid(6.);
+                    let active = (sector.round() as u8 % 6) + 1 == choice;
+                    let face = if r <= 89. {
+                        if r > 86. {
+                            CYAN
+                        } else {
+                            [5, 25, 32, 239]
+                        }
+                    } else if (sector.fract() - 0.5).abs() < 0.014 {
+                        continue;
+                    } else if active {
+                        if r > 233. {
+                            [213, 255, 239, 255]
+                        } else {
+                            CYAN
+                        }
+                    } else if r > 237. {
+                        [110, 173, 180, 239]
+                    } else {
+                        [6, 27, 36, 222]
+                    };
+                    a.pixel(a.x + u, a.y + v, face)
+                }
+            }
+            for (j, name) in play::GESTURES.iter().enumerate() {
+                let theta = TAU * j as f32 / 6.;
+                let (x, y) = ((theta.sin() * 168.) as i32, (-theta.cos() * 168.) as i32);
+                let pick = choice == j as u8 + 1;
+                let ink = if pick { [4, 43, 50, 255] } else { SNOW };
+                a.figure(x, y - 12, j, ink);
+                a.center(x, y + 38, 18., ink, &format!("{}  {}", j + 1, name), true);
+            }
+            a.center(0, -21, 14., CYAN, "Э М О Ц И И", true);
+            a.center(
+                0,
+                9,
+                21.,
+                SNOW,
+                if choice == 0 {
+                    "Стоп"
+                } else {
+                    play::GESTURES[choice as usize - 1]
                 },
                 true,
-                false,
             );
-            a.text(593, 39, 17., CYAN, "TAB     УЧАСТНИКИ", true, true);
+            a.center(0, 37, 15., MUTE, "Отпустите R", false);
+            a.rect(-162, 259, 324, 38, [4, 23, 31, 210]);
+            a.center(0, 278, 17., SNOW, "Мышь  ·  1–6      Esc   Отмена", true);
+        }
+        if self.net.board && !self.pause {
+            let count = self.net.others.len() + 1;
+            let cols = if count > 8 { 2 } else { 1 };
+            let width = if cols == 2 { 1104 } else { 560 };
+            let rows = (count.min(8)) as i32;
+            let height = 118 + rows * 58;
+            a.k = k
+                .min(w as f32 / (width as f32 + 48.))
+                .min((h as f32 * 0.904) / height as f32);
+            a.x = (w - (width as f32 * a.k) as i32) / 2;
+            a.y = (h as f32 * 0.046) as i32;
+            a.rect(0, 0, width, height, [4, 23, 31, 242]);
+            a.rect(0, 0, width, 3, CYAN);
+            let title = if self.net.joined {
+                format!("{}    /    {} из 15", self.net.code, count)
+            } else if self.net.queue > 0 {
+                self.net.status.clone()
+            } else {
+                "Одиночная игра".into()
+            };
+            a.text(24, 40, 22., SNOW, &title, true, false);
+            a.text(width - 22, 39, 16., CYAN, "ТАБЛО     /     TAB", true, true);
             for j in 0..count {
-                let (name, avatar, ping, seat) = if j == 0 {
+                let (name, avatar, ping, seat, score) = if j == 0 {
                     (
                         if self.net.name.is_empty() {
                             "Вы"
@@ -763,16 +1017,18 @@ impl Game {
                         self.avatar,
                         self.net.ping,
                         self.net.seat,
+                        self.score(),
                     )
                 } else {
                     let p = &self.net.others[j - 1].p;
-                    (p.name.as_str(), p.a, p.ping, p.seat)
+                    (p.name.as_str(), p.a, p.ping, p.seat, p.score)
                 };
-                let y = 57 + j as i32 * 57;
+                let x = 14 + (j / 8) as i32 * 544;
+                let y = 57 + (j % 8) as i32 * 58;
                 a.rect(
-                    14,
+                    x,
                     y,
-                    592,
+                    532,
                     54,
                     if j == 0 {
                         [20, 65, 72, 250]
@@ -780,51 +1036,57 @@ impl Game {
                         [14, 43, 51, 243]
                     },
                 );
-                a.avatar(25, y + 5, avatar);
-                a.text(84, y + 24, 19., SNOW, name, true, false);
+                a.avatar(x + 9, y + 5, avatar);
+                a.text(x + 65, y + 23, 18., SNOW, name, true, false);
                 let hero = if avatar >= 5 {
                     net::HERO[(avatar - 5).min(6)]
                 } else {
-                    "Водолаз"
+                    ["Исследователь", "Звезда", "Медуза", "Водолаз", "Наутилус"][avatar]
                 };
-                a.text(84, y + 45, 15., MUTE, hero, false, false);
-                if seat >= 0 {
-                    a.text(
-                        433,
-                        y + 33,
-                        17.,
-                        gold,
-                        if seat == 0 {
-                            "Капитан"
-                        } else {
-                            "Пассажир"
-                        },
-                        false,
-                        true,
-                    )
-                }
+                let role = match seat {
+                    0 => "    ·    Капитан",
+                    1..=3 => "    ·    Пассажир",
+                    _ => "",
+                };
                 a.text(
-                    587,
+                    x + 65,
+                    y + 44,
+                    15.,
+                    MUTE,
+                    &format!("{hero}{role}"),
+                    false,
+                    false,
+                );
+                a.text(
+                    x + 401,
                     y + 34,
-                    18.,
+                    17.,
+                    gold,
+                    &format!("{score} очк."),
+                    true,
+                    true,
+                );
+                a.text(
+                    x + 513,
+                    y + 34,
+                    17.,
                     CYAN,
                     &if self.net.joined {
-                        format!("{} мс", ping)
+                        format!("{ping} мс")
                     } else {
                         "—".into()
                     },
                     true,
                     true,
-                );
+                )
             }
-            a.text(
-                24,
-                95 + count as i32 * 57,
-                17.,
+            a.center(
+                width / 2,
+                91 + rows * 58,
+                16.,
                 MUTE,
-                "F6   Сетевая игра         F4   Катер         E   Выйти из катера",
-                false,
-                false,
+                "F6   Сеть       F4   Катер       F7   Мишени       R   Жесты",
+                true,
             );
         }
         gpu::bind(11, id);

@@ -200,6 +200,9 @@ pub fn start() -> SyncSender<State> {
                     2 => noise * 0.28 + low * 2.6,
                     3 => noise * 0.9 + low,
                     4 => w * 0.26 + noise * 0.9,
+                    9 => low * 1.71 * (1. - click) + noise * 0.215,
+                    10 => (t * TAU * 659.).sin() * 0.26 + (t * TAU * 988.).sin() * 0.121,
+                    11 => bass * 2.18 + low * 2.3 + noise * 0.44 * click,
                     _ => noise * 0.56 + low * 3.2,
                 };
                 let under = (bass * 3.24 + low * 0.26 + engine * 0.33 + s.thrust * low * 1.52)
